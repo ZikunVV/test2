@@ -2993,6 +2993,7 @@ export default function App() {
                   gradient={currentGradient}
                   showFlatFallback={showFlatFallback}
                   tickets={currentOrgTickets}
+                  streets={streets}
                   currentUser={currentUser}
                   onOpenTicket={(t) => setSelectedTicketForDetail(t)}
                   onEditTicket={(t) => handleOpenEditTicket(t)}

@@ -1,6 +1,14 @@
-import React, { useState } from 'react';
-import { ThemeConfig, GradientOption, Ticket, UserItem } from '../../types';
+import React, { useState, useMemo } from 'react';
+import { ThemeConfig, GradientOption, Ticket, UserItem, StreetItem } from '../../types';
 import { TicketCard } from '../TicketCard';
+import {
+  extractAddressParts,
+  normalizeStreetName,
+  canonicalStreetKey,
+  cleanStreetPrefix,
+  formatTicketAddressWithNewStreet,
+  DEFAULT_STREETS,
+} from '../../utils/streets';
 import {
   Calendar as CalendarIcon,
   List,
@@ -11,10 +19,12 @@ import {
   Clock,
   CheckCircle2,
   AlertCircle,
-  Building2,
   Search,
   LayoutGrid,
   StretchHorizontal,
+  MapPin,
+  Sparkles,
+  X,
 } from 'lucide-react';
 
 interface PlannedViewProps {
@@ -22,6 +32,7 @@ interface PlannedViewProps {
   gradient: GradientOption;
   showFlatFallback: boolean;
   tickets: Ticket[];
+  streets?: StreetItem[];
   currentUser?: UserItem | null;
   onOpenTicket: (ticket: Ticket) => void;
   onEditTicket?: (ticket: Ticket) => void;
@@ -53,6 +64,7 @@ export const PlannedView: React.FC<PlannedViewProps> = ({
   gradient,
   showFlatFallback,
   tickets,
+  streets = [],
   currentUser,
   onOpenTicket,
   onEditTicket,
@@ -99,8 +111,19 @@ export const PlannedView: React.FC<PlannedViewProps> = ({
     'Декабрь',
   ];
 
+  const baseStreets = useMemo(() => {
+    return streets && streets.length > 0 ? streets : DEFAULT_STREETS;
+  }, [streets]);
+
   // Search and Layout mode for Planned tickets: 'compact' (grid) vs 'expanded' (full width rows)
   const [searchQuery, setSearchQuery] = useState('');
+  const [streetQuery, setStreetQuery] = useState('');
+  const [isStreetSuggestionsOpen, setIsStreetSuggestionsOpen] = useState(false);
+  const [selectedStreetNotice, setSelectedStreetNotice] = useState<{
+    oldName: string;
+    newName: string;
+  } | null>(null);
+
   const [plannedCardLayout, setPlannedCardLayout] = useState<'compact' | 'expanded'>(() => {
     try {
       const saved = localStorage.getItem('app_planned_card_layout') || localStorage.getItem('app_card_layout_mode');
@@ -123,6 +146,151 @@ export const PlannedView: React.FC<PlannedViewProps> = ({
     (t) => t.planned || t.category === 'general'
   );
 
+  // Build street directory items combining official directory + streets from planned tickets
+  const allKnownStreetItems = useMemo(() => {
+    const map = new Map<string, { name: string; oldNames: string }>();
+
+    baseStreets.forEach((s) => {
+      const clean = (s.current_name || '').trim();
+      if (!clean) return;
+      const key = canonicalStreetKey(clean) || clean.toLocaleLowerCase('ru-RU');
+      map.set(key, {
+        name: clean,
+        oldNames: s.old_names || '',
+      });
+    });
+
+    allPlannedTickets.forEach((t) => {
+      let st = (t.street || '').trim();
+      if (!st && t.address) {
+        st = extractAddressParts(t).street;
+      }
+      if (!st) return;
+      const norm = normalizeStreetName(st, baseStreets);
+      const official = norm.officialName || st;
+      const key = canonicalStreetKey(official) || official.toLocaleLowerCase('ru-RU');
+      if (!map.has(key)) {
+        map.set(key, { name: official, oldNames: '' });
+      }
+    });
+
+    return Array.from(map.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, 'ru', { sensitivity: 'base' })
+    );
+  }, [baseStreets, allPlannedTickets]);
+
+  // Helper to check if a query string matches an old street alias for a directory item
+  const findMatchedOldAlias = (rawInput: string, oldNamesStr: string): string | null => {
+    const qLower = rawInput.trim().toLowerCase();
+    const qClean = cleanStreetPrefix(rawInput).toLowerCase();
+    const qCanon = canonicalStreetKey(rawInput);
+    if (!qLower || !oldNamesStr) return null;
+
+    const aliases = oldNamesStr
+      .split(/[,;]/)
+      .map((a) => a.trim())
+      .filter(Boolean);
+
+    for (const alias of aliases) {
+      const aLower = alias.toLowerCase();
+      const aClean = cleanStreetPrefix(alias).toLowerCase();
+      const aCanon = canonicalStreetKey(alias);
+      if (
+        (qCanon.length >= 2 && aCanon.includes(qCanon)) ||
+        (qClean.length >= 2 && aClean.includes(qClean)) ||
+        (qLower.length >= 2 && aLower.includes(qLower))
+      ) {
+        return alias;
+      }
+    }
+    return null;
+  };
+
+  // Matching street suggestions for dropdown
+  const matchingStreetSuggestions = useMemo(() => {
+    const rawQ = streetQuery.trim().toLowerCase();
+    const cleanQ = cleanStreetPrefix(streetQuery).toLowerCase();
+    const canonQ = canonicalStreetKey(streetQuery);
+
+    if (!rawQ) {
+      return allKnownStreetItems.slice(0, 12).map((item) => ({
+        ...item,
+        matchedOldAlias: null as string | null,
+      }));
+    }
+
+    const oldMatchedItems: Array<{ name: string; oldNames: string; matchedOldAlias: string | null }> = [];
+    const currentMatchedItems: Array<{ name: string; oldNames: string; matchedOldAlias: string | null }> = [];
+
+    allKnownStreetItems.forEach((item) => {
+      const itemCanon = canonicalStreetKey(item.name);
+      const itemLower = item.name.toLowerCase();
+      const matchedOld = findMatchedOldAlias(streetQuery, item.oldNames);
+
+      // Prioritize old-name matches when user is typing an old street name (and hasn't already picked new name)
+      if (matchedOld && (!canonQ || itemCanon !== canonQ)) {
+        oldMatchedItems.push({ ...item, matchedOldAlias: matchedOld });
+      } else if (
+        itemLower.includes(rawQ) ||
+        (cleanQ && cleanStreetPrefix(item.name).toLowerCase().includes(cleanQ)) ||
+        (canonQ && itemCanon.includes(canonQ))
+      ) {
+        currentMatchedItems.push({ ...item, matchedOldAlias: matchedOld });
+      }
+    });
+
+    return [...oldMatchedItems, ...currentMatchedItems];
+  }, [streetQuery, allKnownStreetItems]);
+
+  // Detect if typed street query matches an old street name and user hasn't switched to new name yet
+  const oldStreetChoiceCandidate = useMemo(() => {
+    const trimmed = streetQuery.trim();
+    if (trimmed.length < 2) return null;
+
+    const norm = normalizeStreetName(trimmed, baseStreets);
+    if (
+      norm.isNormalized &&
+      norm.officialName &&
+      canonicalStreetKey(norm.officialName) !== canonicalStreetKey(trimmed)
+    ) {
+      return {
+        oldName: norm.matchedOldName || trimmed,
+        newName: norm.officialName,
+      };
+    }
+
+    // Partial match against old_names (e.g. "Рокос", "Ленин", "Деснян")
+    const qCanon = canonicalStreetKey(trimmed);
+    const qClean = cleanStreetPrefix(trimmed).toLowerCase();
+    if (qCanon.length >= 3 || qClean.length >= 3) {
+      for (const s of baseStreets) {
+        if (!s.old_names) continue;
+        const matchedAlias = findMatchedOldAlias(trimmed, s.old_names);
+        if (
+          matchedAlias &&
+          canonicalStreetKey(s.current_name) !== qCanon
+        ) {
+          return {
+            oldName: matchedAlias,
+            newName: s.current_name,
+          };
+        }
+      }
+    }
+
+    return null;
+  }, [streetQuery, baseStreets]);
+
+  const handleSelectNewStreetName = (newName: string, oldName?: string | null) => {
+    setStreetQuery(newName);
+    setIsStreetSuggestionsOpen(false);
+    if (oldName) {
+      setSelectedStreetNotice({ oldName, newName });
+    } else {
+      setSelectedStreetNotice(null);
+    }
+  };
+
   // Active uncompleted planned tickets: shown in main view of "Плановые работы"
   const activePlannedTickets = allPlannedTickets.filter(
     (t) => t.status !== 'completed'
@@ -144,17 +312,59 @@ export const PlannedView: React.FC<PlannedViewProps> = ({
       : activePlannedTickets.filter((t) => t.status === statusFilter);
 
   const filteredPlannedTickets = basePlannedTickets.filter((t) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase().trim();
-    return (
-      (t.number || '').toLowerCase().includes(q) ||
-      (t.title || '').toLowerCase().includes(q) ||
-      (t.address || '').toLowerCase().includes(q) ||
-      (t.assignee || '').toLowerCase().includes(q) ||
-      (t.description || '').toLowerCase().includes(q) ||
-      (t.category || '').toLowerCase().includes(q) ||
-      (t.date || '').includes(q)
-    );
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      const formattedAddr = formatTicketAddressWithNewStreet(t, baseStreets).toLowerCase();
+      const matchesMain =
+        (t.number || '').toLowerCase().includes(q) ||
+        (t.title || '').toLowerCase().includes(q) ||
+        (t.address || '').toLowerCase().includes(q) ||
+        formattedAddr.includes(q) ||
+        (t.assignee || '').toLowerCase().includes(q) ||
+        (t.description || '').toLowerCase().includes(q) ||
+        (t.category || '').toLowerCase().includes(q) ||
+        (t.date || '').includes(q);
+      if (!matchesMain) return false;
+    }
+
+    if (streetQuery.trim()) {
+      const rawStreetQ = streetQuery.trim().toLowerCase();
+      const cleanStreetQ = cleanStreetPrefix(streetQuery).toLowerCase();
+      const canonStreetQ = canonicalStreetKey(streetQuery);
+      const parts = extractAddressParts(t);
+      const ticketStreetRaw = (t.street || parts.street || '').trim();
+      const ticketNorm = normalizeStreetName(ticketStreetRaw, baseStreets);
+      const ticketCanon = canonicalStreetKey(ticketNorm.officialName || ticketStreetRaw);
+      const formattedAddr = formatTicketAddressWithNewStreet(t, baseStreets).toLowerCase();
+
+      // Also resolve candidate canonical keys if user typed an old street name (partial or exact)
+      const matchingDirectoryKeys = new Set<string>();
+      const queryNorm = normalizeStreetName(streetQuery, baseStreets);
+      if (queryNorm.officialName) {
+        const k = canonicalStreetKey(queryNorm.officialName);
+        if (k) matchingDirectoryKeys.add(k);
+      }
+      baseStreets.forEach((s) => {
+        const curCanon = canonicalStreetKey(s.current_name);
+        if (
+          (canonStreetQ && curCanon.includes(canonStreetQ)) ||
+          findMatchedOldAlias(streetQuery, s.old_names || '')
+        ) {
+          if (curCanon) matchingDirectoryKeys.add(curCanon);
+        }
+      });
+
+      const matchesStreet =
+        (ticketCanon && matchingDirectoryKeys.has(ticketCanon)) ||
+        (canonStreetQ && ticketCanon && ticketCanon.includes(canonStreetQ)) ||
+        (cleanStreetQ && ticketStreetRaw.toLowerCase().includes(cleanStreetQ)) ||
+        (t.address || '').toLowerCase().includes(rawStreetQ) ||
+        formattedAddr.includes(rawStreetQ);
+
+      if (!matchesStreet) return false;
+    }
+
+    return true;
   });
 
   const inWaitingCount = activePlannedTickets.filter(
@@ -367,65 +577,204 @@ export const PlannedView: React.FC<PlannedViewProps> = ({
         </div>
       </div>
 
-      {/* Search and Compact layout button placed as on Главная */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-purple-200/80 shadow-2xs">
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <div className="relative w-full sm:w-80 md:w-96">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-purple-500" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Поиск плановых: номер заявки, адрес, работа, мастер..."
-              className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400 bg-white shadow-2xs text-slate-800 font-medium placeholder:text-slate-400 transition-all"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
-                title="Очистить поиск"
-              >
-                ✕
-              </button>
-            )}
+      {/* Search (Main + Separate Street Search with old-to-new street selection) & Layout toggle */}
+      <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-purple-200/80 shadow-2xs space-y-2.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 min-w-0">
+            {/* Main Search */}
+            <div className="relative flex-1 min-w-0 sm:max-w-xs md:max-w-sm">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-purple-500" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Поиск: № заявки, работа, мастер..."
+                className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400 bg-white shadow-2xs text-slate-800 font-medium placeholder:text-slate-400 transition-all"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                  title="Очистить общий поиск"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Separate Street Search right next to Main Search */}
+            <div className="relative flex-1 min-w-0 sm:max-w-xs md:max-w-sm">
+              <MapPin className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-purple-600" />
+              <input
+                type="text"
+                value={streetQuery}
+                onChange={(e) => {
+                  setStreetQuery(e.target.value);
+                  setIsStreetSuggestionsOpen(true);
+                  if (selectedStreetNotice) {
+                    setSelectedStreetNotice(null);
+                  }
+                }}
+                onFocus={() => setIsStreetSuggestionsOpen(true)}
+                onBlur={() => {
+                  setTimeout(() => setIsStreetSuggestionsOpen(false), 200);
+                }}
+                placeholder="Поиск по улице (новое или старое назв.)..."
+                className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400 bg-white shadow-2xs text-slate-800 font-medium placeholder:text-slate-400 transition-all"
+                autoComplete="off"
+              />
+              {streetQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStreetQuery('');
+                    setIsStreetSuggestionsOpen(false);
+                    setSelectedStreetNotice(null);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                  title="Очистить поиск по улице"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {/* Dropdown street suggestions with explicit selection for new street name */}
+              {isStreetSuggestionsOpen && matchingStreetSuggestions.length > 0 && (
+                <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-white rounded-xl border border-purple-200 shadow-xl max-h-64 overflow-y-auto divide-y divide-purple-50 animate-in fade-in">
+                  <div className="px-2.5 py-1.5 bg-purple-50 text-[10px] font-extrabold text-purple-800 uppercase tracking-wider flex items-center justify-between sticky top-0 backdrop-blur-xs">
+                    <span>Выбор улицы ({matchingStreetSuggestions.length})</span>
+                    <span className="text-[9px] text-purple-600 font-semibold">Выберите новое название</span>
+                  </div>
+                  {matchingStreetSuggestions.map((item) => (
+                    <button
+                      key={item.name}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleSelectNewStreetName(item.name, item.matchedOldAlias);
+                      }}
+                      className={`w-full px-3 py-2 text-left text-xs hover:bg-purple-50 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                        item.matchedOldAlias ? 'bg-amber-50/60 hover:bg-amber-50' : ''
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-slate-900 truncate flex items-center gap-1.5">
+                          <span>{item.name}</span>
+                          {item.matchedOldAlias && (
+                            <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
+                              Новое название
+                            </span>
+                          )}
+                        </div>
+                        {item.oldNames && (
+                          <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                            {item.matchedOldAlias ? (
+                              <span>
+                                Старое название: <strong className="text-amber-800">{item.matchedOldAlias}</strong>
+                              </span>
+                            ) : (
+                              <span>Прежнее назв.: {item.oldNames}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        className={`text-[10px] px-2 py-0.5 rounded-lg font-bold shrink-0 ${
+                          item.matchedOldAlias
+                            ? 'bg-purple-700 text-white shadow-2xs'
+                            : 'bg-purple-100 text-purple-800'
+                        }`}
+                      >
+                        {item.matchedOldAlias ? 'Выбрать новое' : 'Выбрать'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Кнопка переключения вида */}
+            <button
+              type="button"
+              onClick={() => handleSetPlannedCardLayout(plannedCardLayout === 'compact' ? 'expanded' : 'compact')}
+              className={`p-2 rounded-xl border transition-all cursor-pointer shadow-2xs flex items-center justify-center shrink-0 self-start sm:self-auto ${
+                plannedCardLayout === 'expanded'
+                  ? 'bg-purple-700 text-white border-purple-800 ring-2 ring-purple-300 shadow-xs'
+                  : 'bg-white text-purple-800 border-purple-200 hover:bg-purple-50 hover:border-purple-300'
+              }`}
+              title={
+                plannedCardLayout === 'compact'
+                  ? 'Растянутый на весь экран'
+                  : 'Компактный'
+              }
+              aria-label="Переключить размещение карточек"
+            >
+              {plannedCardLayout === 'compact' ? (
+                <LayoutGrid className="w-4 h-4" />
+              ) : (
+                <StretchHorizontal className="w-4 h-4" />
+              )}
+            </button>
           </div>
 
-          {/* Кнопка переключения вида в правом углу без надписей */}
-          <button
-            type="button"
-            onClick={() => handleSetPlannedCardLayout(plannedCardLayout === 'compact' ? 'expanded' : 'compact')}
-            className={`p-2 rounded-xl border transition-all cursor-pointer shadow-2xs flex items-center justify-center shrink-0 ${
-              plannedCardLayout === 'expanded'
-                ? 'bg-purple-700 text-white border-purple-800 ring-2 ring-purple-300 shadow-xs'
-                : 'bg-white text-purple-800 border-purple-200 hover:bg-purple-50 hover:border-purple-300'
-            }`}
-            title={
-              plannedCardLayout === 'compact'
-                ? 'Растянутый на весь экран'
-                : 'Компактный'
-            }
-            aria-label="Переключить размещение карточек"
-          >
-            {plannedCardLayout === 'compact' ? (
-              <LayoutGrid className="w-4 h-4" />
+          <div className="text-xs text-slate-500 font-medium shrink-0">
+            {searchQuery.trim() || streetQuery.trim() ? (
+              <span>
+                Найдено плановых: <strong className="text-purple-900 font-bold">{filteredPlannedTickets.length}</strong> из {basePlannedTickets.length}
+              </span>
             ) : (
-              <StretchHorizontal className="w-4 h-4" />
+              <span>
+                Всего плановых: <strong className="text-purple-900 font-bold">{basePlannedTickets.length}</strong>
+              </span>
             )}
-          </button>
+          </div>
         </div>
 
-        <div className="text-xs text-slate-500 font-medium">
-          {searchQuery.trim() ? (
-            <span>
-              Найдено плановых: <strong className="text-purple-900 font-bold">{filteredPlannedTickets.length}</strong> из {basePlannedTickets.length}
-            </span>
-          ) : (
-            <span>
-              Всего плановых: <strong className="text-purple-900 font-bold">{basePlannedTickets.length}</strong>
-            </span>
-          )}
-        </div>
+        {/* Interactive Prompt Banner: When an old street name is entered, offer to select the new official street name */}
+        {oldStreetChoiceCandidate && (
+          <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 animate-in fade-in">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="leading-snug">
+                Введено старое название «<strong>{oldStreetChoiceCandidate.oldName}</strong>» — выбрать новое название улицы:{' '}
+                <strong className="text-purple-900">«{oldStreetChoiceCandidate.newName}»</strong>?
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                handleSelectNewStreetName(
+                  oldStreetChoiceCandidate.newName,
+                  oldStreetChoiceCandidate.oldName
+                )
+              }
+              className="px-3 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white font-bold text-[11px] shadow-2xs transition-all cursor-pointer shrink-0 self-start sm:self-auto active:scale-95"
+            >
+              Выбрать «{oldStreetChoiceCandidate.newName}»
+            </button>
+          </div>
+        )}
+
+        {/* Confirmation Notice when user picked the new street name from an old name */}
+        {!oldStreetChoiceCandidate && selectedStreetNotice && (
+          <div className="p-2 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 text-[11px] flex items-center justify-between gap-2 animate-in fade-in">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-purple-700 shrink-0" />
+              <span>
+                Выбрано новое название «<strong>{selectedStreetNotice.newName}</strong>» (вместо «{selectedStreetNotice.oldName}»).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedStreetNotice(null)}
+              className="text-purple-600 hover:text-purple-950 font-bold px-1 cursor-pointer"
+              title="Скрыть уведомление"
+            >
+              ✕
+            </button>
+          </div>
+        )}
       </div>
 
       {/* CALENDAR VIEW */}
@@ -493,7 +842,7 @@ export const PlannedView: React.FC<PlannedViewProps> = ({
               }
 
               const dayStr = getISODateString(day);
-              const dayTickets = (statusFilter === 'completed' ? completedPlannedTickets : activePlannedTickets).filter((t) => t.date === dayStr);
+              const dayTickets = filteredPlannedTickets.filter((t) => t.date === dayStr);
               const hasActivePlanned = dayTickets.some(
                 (t) => t.status !== 'completed'
               );
@@ -624,8 +973,8 @@ export const PlannedView: React.FC<PlannedViewProps> = ({
             ))}
             {filteredPlannedTickets.length === 0 && (
               <div className="py-12 px-4 text-center rounded-2xl border border-dashed border-purple-200 bg-white/50 text-xs text-slate-500 col-span-full">
-                {searchQuery.trim()
-                  ? `По запросу «${searchQuery}» плановых заявок не найдено.`
+                {searchQuery.trim() || streetQuery.trim()
+                  ? `По запросу «${[searchQuery.trim(), streetQuery.trim()].filter(Boolean).join(' + ')}» плановых заявок не найдено.`
                   : statusFilter === 'completed'
                   ? 'Выполненных плановых заявок пока нет.'
                   : 'Активных плановых заявок пока нет.'}
@@ -658,7 +1007,7 @@ export const PlannedView: React.FC<PlannedViewProps> = ({
 
             {/* List of day tickets */}
             {(() => {
-              const dayTickets = (statusFilter === 'completed' ? completedPlannedTickets : activePlannedTickets).filter(
+              const dayTickets = filteredPlannedTickets.filter(
                 (t) => t.date === dayModalDate
               );
               if (dayTickets.length === 0) {
