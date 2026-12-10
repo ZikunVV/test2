@@ -513,9 +513,9 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
 
       {/* CREATE / EDIT PERSON MODAL — FULL SCREEN WIDTH */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-start sm:items-center justify-center p-1 sm:p-2 md:p-4 overflow-y-auto overflow-x-hidden">
-          <div className="bg-white rounded-2xl w-full max-w-[calc(100vw-12px)] sm:max-w-[calc(100vw-24px)] md:max-w-[calc(100vw-36px)] lg:max-w-[calc(100vw-48px)] p-4 sm:p-6 md:p-8 border border-purple-200 shadow-2xl space-y-4 text-xs my-auto max-h-[94vh] overflow-y-auto overflow-x-hidden box-border">
-            <div className="flex items-center justify-between border-b border-purple-100 pb-3">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center px-3 py-3 sm:p-4 overflow-hidden">
+          <div className="bg-white rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl h-[90vh] max-h-[90vh] p-3.5 sm:p-6 border border-purple-200 shadow-2xl space-y-4 text-xs flex flex-col overflow-hidden box-border">
+            <div className="flex items-center justify-between border-b border-purple-100 pb-3 shrink-0">
               <div>
                 <span className="text-[10px] font-bold text-purple-700 uppercase tracking-wider block">
                   Справочник сотрудников · Форма «Сотрудник»
@@ -534,9 +534,10 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSavePerson} className="space-y-4">
-              {/* Row 1: Primary Information across 4 columns on large screens to take full advantage of screen width */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <form onSubmit={handleSavePerson} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 space-y-4">
+              {/* Row 1: Primary Information */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="font-bold text-slate-700 block mb-1">
                     ФИО сотрудника <span className="text-rose-500">*</span>
@@ -591,8 +592,8 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                 </div>
               </div>
 
-              {/* Row 2: Phones & Notes side-by-side in 2 wide columns */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+              {/* Row 2: Phones & Notes */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                 {/* Column 1: Phones */}
                 <div className="p-3.5 rounded-xl border border-purple-100 bg-purple-50/30 space-y-2">
                   <div className="flex items-center justify-between mb-1">
@@ -669,13 +670,14 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder="График работы, дежурства, ключи от подвалов, особенности обслуживания..."
-                    className="w-full px-3 py-2 rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-300 text-xs bg-white resize-y"
+                    className="w-full px-3 py-2 rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-300 text-xs bg-white resize-none"
                   />
                 </div>
               </div>
+              </div>
 
               {/* Footer Actions */}
-              <div className="flex items-center justify-between gap-3 pt-3 border-t border-purple-100">
+              <div className="flex items-center justify-between gap-3 pt-3 mt-2 border-t border-purple-100 shrink-0">
                 <div>
                   {editingPerson && canDelete && (
                     <button

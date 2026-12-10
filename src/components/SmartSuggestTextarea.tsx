@@ -221,7 +221,7 @@ export const SmartSuggestTextarea: React.FC<SmartSuggestTextareaProps> = ({
         }}
         placeholder={placeholder}
         rows={rows}
-        className={className}
+        className={`resize-none ${className}`}
         {...restProps}
       />
 

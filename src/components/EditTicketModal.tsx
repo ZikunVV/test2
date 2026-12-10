@@ -410,9 +410,9 @@ export const EditTicketModal: React.FC<EditTicketModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start sm:items-center justify-center px-3 py-3 sm:p-4 overflow-y-auto overflow-x-hidden">
+    <div className="fixed inset-0 z-[90] bg-black/60 backdrop-blur-xs flex items-center justify-center px-3 py-3 sm:p-4 overflow-hidden">
       <div
-        className="rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl p-3.5 sm:p-6 shadow-2xl border transition-all text-xs my-auto max-h-[92vh] overflow-y-auto overflow-x-hidden box-border"
+        className="rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl h-[90vh] max-h-[90vh] p-3.5 sm:p-6 shadow-2xl border text-xs flex flex-col overflow-hidden box-border"
         style={{
           backgroundColor: theme.keyColors.cardBg,
           borderColor: theme.keyColors.cardBorder,
@@ -420,7 +420,7 @@ export const EditTicketModal: React.FC<EditTicketModalProps> = ({
         }}
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-purple-100">
+        <div className="flex items-center justify-between pb-3 border-b border-purple-100 shrink-0">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
               <FileEdit className="w-4 h-4" />
@@ -443,7 +443,8 @@ export const EditTicketModal: React.FC<EditTicketModalProps> = ({
         </div>
 
         {/* Edit Form */}
-        <form onSubmit={handleSubmit} className="space-y-4 pt-4">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col overflow-hidden pt-4">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 space-y-4">
           {/* Title & Status */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
@@ -1081,9 +1082,10 @@ export const EditTicketModal: React.FC<EditTicketModalProps> = ({
               />
             </div>
           </div>
+          </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-between gap-2 pt-3 border-t border-purple-100 flex-wrap">
+          <div className="flex items-center justify-between gap-2 pt-3 mt-2 border-t border-purple-100 flex-wrap shrink-0">
             {canDelete && onDeleteTicket ? (
               <button
                 type="button"

@@ -1292,9 +1292,9 @@ export const HousesView: React.FC<HousesViewProps> = ({
 
       {/* CREATE NEW HOUSE MODAL */}
       {isNewHouseModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-black/50 backdrop-blur-xs flex items-start sm:items-center justify-center px-3 py-3 sm:p-4">
-          <div className="bg-white rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-xl p-3.5 sm:p-6 border border-purple-200 shadow-2xl space-y-3.5 sm:space-y-4 text-xs my-auto max-h-[90vh] overflow-y-auto overflow-x-hidden box-border">
-            <div className="flex items-center justify-between border-b border-purple-100 pb-3">
+        <div className="fixed inset-0 z-50 overflow-hidden bg-black/50 backdrop-blur-xs flex items-center justify-center px-3 py-3 sm:p-4">
+          <div className="bg-white rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl h-[90vh] max-h-[90vh] p-3.5 sm:p-6 border border-purple-200 shadow-2xl space-y-3.5 sm:space-y-4 text-xs flex flex-col overflow-hidden box-border">
+            <div className="flex items-center justify-between border-b border-purple-100 pb-3 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   Добавление нового дома
@@ -1312,7 +1312,8 @@ export const HousesView: React.FC<HousesViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCreateNewHouse} className="space-y-3.5">
+            <form onSubmit={handleCreateNewHouse} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
                 <div className="min-w-0 relative">
                   <label className="font-bold text-slate-700 block mb-1">
@@ -1639,7 +1640,7 @@ export const HousesView: React.FC<HousesViewProps> = ({
                   value={newTechSpecs}
                   onChange={(e) => setNewTechSpecs(e.target.value)}
                   placeholder="Материал стен, кровля, лифты..."
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-purple-200"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-purple-200 resize-none"
                 />
               </div>
 
@@ -1665,11 +1666,12 @@ export const HousesView: React.FC<HousesViewProps> = ({
                   value={newNotes}
                   onChange={(e) => setNewNotes(e.target.value)}
                   placeholder="Особые отметки, ключи, контакты..."
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-purple-200"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-purple-200 resize-none"
                 />
               </div>
+              </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-purple-100">
+              <div className="flex items-center justify-end gap-2 pt-3 mt-2 border-t border-purple-100 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsNewHouseModalOpen(false)}
@@ -1691,9 +1693,9 @@ export const HousesView: React.FC<HousesViewProps> = ({
 
       {/* EDIT HOUSE MODAL: Full fields & correct saving */}
       {isEditModalOpen && editingHouse && (
-        <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-black/50 backdrop-blur-xs flex items-start sm:items-center justify-center px-3 py-3 sm:p-4">
-          <div className="bg-white rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-xl p-3.5 sm:p-6 border border-purple-200 shadow-2xl space-y-3.5 sm:space-y-4 text-xs my-auto max-h-[90vh] overflow-y-auto overflow-x-hidden box-border">
-            <div className="flex items-center justify-between border-b border-purple-100 pb-3">
+        <div className="fixed inset-0 z-50 overflow-hidden bg-black/50 backdrop-blur-xs flex items-center justify-center px-3 py-3 sm:p-4">
+          <div className="bg-white rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl h-[90vh] max-h-[90vh] p-3.5 sm:p-6 border border-purple-200 shadow-2xl space-y-3.5 sm:space-y-4 text-xs flex flex-col overflow-hidden box-border">
+            <div className="flex items-center justify-between border-b border-purple-100 pb-3 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   Изменение данных дома
@@ -1711,7 +1713,8 @@ export const HousesView: React.FC<HousesViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="space-y-3.5">
+            <form onSubmit={handleSaveEdit} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 space-y-3.5">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
                 <div className="min-w-0 relative">
                   <label className="font-bold text-slate-700 block mb-1">
@@ -2078,7 +2081,7 @@ export const HousesView: React.FC<HousesViewProps> = ({
                       technical_specs: e.target.value,
                     })
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-purple-200"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-purple-200 resize-none"
                   placeholder="Материал стен, кровля, лифты..."
                 />
               </div>
@@ -2111,12 +2114,13 @@ export const HousesView: React.FC<HousesViewProps> = ({
                   onChange={(e) =>
                     setEditingHouse({ ...editingHouse, notes: e.target.value })
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-purple-200"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-purple-200 resize-none"
                   placeholder="Особые примечания..."
                 />
               </div>
+              </div>
 
-              <div className="flex items-center justify-between gap-2 pt-3 border-t border-purple-100">
+              <div className="flex items-center justify-between gap-2 pt-3 mt-2 border-t border-purple-100 flex-wrap shrink-0">
                 {canDeleteHouse && onDeleteHouse ? (
                   <button
                     type="button"

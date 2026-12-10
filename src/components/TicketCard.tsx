@@ -104,7 +104,7 @@ export const TicketCard: React.FC<TicketCardProps> = ({
     <div
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
-      className={`group cursor-pointer w-full rounded-2xl p-4 md:p-5 border transition-all duration-200 relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-4 select-none ${
+      className={`group cursor-pointer w-full h-full rounded-2xl p-4 md:p-5 border transition-all duration-200 relative overflow-hidden flex flex-col md:flex-row md:items-center justify-between gap-4 select-none ${
         isSelected
           ? 'ring-2 ring-purple-400 shadow-md scale-[1.006]'
           : 'shadow-2xs hover:shadow-xs hover:border-purple-200'

@@ -1257,9 +1257,9 @@ export const PersonalTasksView: React.FC<PersonalTasksViewProps> = ({
 
       {/* CREATE / EDIT TASK MODAL */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-start sm:items-center justify-center px-3 py-3 sm:p-4 overflow-y-auto overflow-x-hidden">
-          <div className="bg-white rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-md p-3.5 sm:p-6 border border-purple-200 shadow-2xl space-y-3.5 sm:space-y-4 text-xs my-auto max-h-[90vh] overflow-y-auto overflow-x-hidden box-border">
-            <div className="flex items-center justify-between border-b border-purple-100 pb-3">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center px-3 py-3 sm:p-4 overflow-hidden">
+          <div className="bg-white rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl h-[90vh] max-h-[90vh] p-3.5 sm:p-6 border border-purple-200 shadow-2xl space-y-3.5 sm:space-y-4 text-xs flex flex-col overflow-hidden box-border">
+            <div className="flex items-center justify-between border-b border-purple-100 pb-3 shrink-0">
               <div>
                 <span className="text-[10px] font-bold text-purple-700 uppercase tracking-wider block">
                   Статус записи: {userSurname}
@@ -1276,7 +1276,8 @@ export const PersonalTasksView: React.FC<PersonalTasksViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveTask} className="space-y-3">
+            <form onSubmit={handleSaveTask} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 space-y-3">
               {voiceError && (
                 <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-[11px] font-semibold flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1437,11 +1438,11 @@ export const PersonalTasksView: React.FC<PersonalTasksViewProps> = ({
                   </button>
                 </div>
                 <textarea
-                  rows={3}
+                  rows={4}
                   value={taskDesc}
                   onChange={(e) => setTaskDesc(e.target.value)}
                   placeholder="Дополнительные детали..."
-                  className="w-full px-3 py-2 rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-300 font-medium"
+                  className="w-full px-3 py-2 rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-300 font-medium resize-none"
                 />
                 {listeningField && (
                   <p className="text-[10px] text-rose-600 font-bold mt-1 flex items-center gap-1">
@@ -1450,8 +1451,9 @@ export const PersonalTasksView: React.FC<PersonalTasksViewProps> = ({
                   </p>
                 )}
               </div>
+              </div>
 
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-purple-100 flex-wrap">
+              <div className="flex items-center justify-between gap-2 pt-3 mt-2 border-t border-purple-100 flex-wrap shrink-0">
                 {editingTask ? (
                   <button
                     type="button"
@@ -1490,9 +1492,9 @@ export const PersonalTasksView: React.FC<PersonalTasksViewProps> = ({
 
       {/* CREATE / EDIT PERSONAL PERSON MODAL */}
       {isPersonModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-start sm:items-center justify-center px-3 py-3 sm:p-4 overflow-y-auto overflow-x-hidden">
-          <div className="bg-white rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-md p-3.5 sm:p-6 border border-purple-200 shadow-2xl space-y-3.5 sm:space-y-4 text-xs my-auto max-h-[90vh] overflow-y-auto overflow-x-hidden box-border">
-            <div className="flex items-center justify-between border-b border-purple-100 pb-3">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center px-3 py-3 sm:p-4 overflow-hidden">
+          <div className="bg-white rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl h-[90vh] max-h-[90vh] p-3.5 sm:p-6 border border-purple-200 shadow-2xl space-y-3.5 sm:space-y-4 text-xs flex flex-col overflow-hidden box-border">
+            <div className="flex items-center justify-between border-b border-purple-100 pb-3 shrink-0">
               <div>
                 <span className="text-[10px] font-bold text-purple-700 uppercase tracking-wider block">
                   Личный контакт ({userSurname})
@@ -1509,7 +1511,8 @@ export const PersonalTasksView: React.FC<PersonalTasksViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSavePerson} className="space-y-3">
+            <form onSubmit={handleSavePerson} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 space-y-3">
               {voiceError && (
                 <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-[11px] font-semibold flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1703,15 +1706,16 @@ export const PersonalTasksView: React.FC<PersonalTasksViewProps> = ({
                   </button>
                 </div>
                 <textarea
-                  rows={2}
+                  rows={3}
                   value={personNotes}
                   onChange={(e) => setPersonNotes(e.target.value)}
                   placeholder="Личные заметки..."
-                  className="w-full px-3 py-1.5 rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-300"
+                  className="w-full px-3 py-1.5 rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-300 resize-none"
                 />
               </div>
+              </div>
 
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-purple-100 flex-wrap">
+              <div className="flex items-center justify-between gap-2 pt-3 mt-2 border-t border-purple-100 flex-wrap shrink-0">
                 {editingPerson ? (
                   <button
                     type="button"

@@ -23,6 +23,8 @@ import {
   AlertCircle,
   UserPlus,
   Lock,
+  Eye,
+  Clock,
 } from 'lucide-react';
 import {
   canUserSeePhoneStatusBadge,
@@ -32,6 +34,7 @@ import {
 import {
   normalizeStreetName,
   formatStreetDisplay,
+  formatTicketAddressWithNewStreet,
   findTicketsForAddress,
   findTicketsForFullAddress,
   findSimilarTicketsForAddress,
@@ -59,6 +62,7 @@ interface NewTicketModalProps {
   prefilledDate?: string;
   isPlannedDefault?: boolean;
   onCreateTicket: (ticket: Omit<Ticket, 'id' | 'number'>) => void;
+  onOpenTicket?: (ticket: Ticket) => void;
   onAddStreet?: (streetName: string) => void;
   canInspectWorker?: boolean;
   canViewEmployeePhone?: boolean;
@@ -79,6 +83,7 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
   prefilledDate,
   isPlannedDefault = false,
   onCreateTicket,
+  onOpenTicket,
   onAddStreet,
   canInspectWorker = true,
   canViewEmployeePhone = true,
@@ -640,9 +645,9 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-black/60 backdrop-blur-xs flex items-start sm:items-center justify-center px-3 py-3 sm:p-4">
+    <div className="fixed inset-0 z-50 overflow-hidden bg-black/60 backdrop-blur-xs flex items-center justify-center px-3 py-3 sm:p-4">
       <div
-        className="rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl p-3.5 sm:p-6 shadow-2xl border transition-all my-auto max-h-[90vh] overflow-y-auto overflow-x-hidden box-border"
+        className="rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl h-[90vh] max-h-[90vh] p-3.5 sm:p-6 shadow-2xl border flex flex-col overflow-hidden box-border"
         style={{
           backgroundColor: theme.keyColors.cardBg,
           borderColor: theme.keyColors.cardBorder,
@@ -650,7 +655,7 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
         }}
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-purple-100">
+        <div className="flex items-center justify-between pb-3 border-b border-purple-100 shrink-0">
           <div className="flex items-center gap-2.5">
             <div
               className="w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-2xs shrink-0"
@@ -682,13 +687,14 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
 
         {/* Error notification if validation fails */}
         {errorMessage && (
-          <div className="mt-4 p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-150">
+          <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-semibold flex items-center gap-2 animate-in fade-in duration-150 shrink-0">
             <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
             <span>{errorMessage}</span>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4 text-xs">
+        <form onSubmit={handleSubmit} className="mt-3 flex-1 min-h-0 flex flex-col overflow-hidden text-xs">
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1 space-y-4">
           {/* SECTION 1: Address selection and manual inputs */}
           <div className="p-3.5 rounded-xl border border-purple-100 bg-[#F9F8FD] space-y-3">
             <div className="font-bold text-slate-800 flex items-center justify-between">
@@ -808,8 +814,171 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
               </div>
             </div>
 
-            {/* Появление надписи сразу после ввода улицы и номера дома */}
-            {/* "когда вводишь название улицы потом пишешь номер дома, сразу после этого появляется надпись (По этому адресу уже есть заявки: 3(нажмите для ознакомления) Ознакомиться)" */}
+            {/* Автоматическая проверка адреса на совпадение с «Плановые работы» сразу после ввода улицы и дома */}
+            {addressSimilarData.plannedTickets.length > 0 && (
+              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-purple-50 via-purple-100/70 to-indigo-50 border-2 border-purple-400 text-purple-950 shadow-xs space-y-2.5 animate-in fade-in duration-150">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-purple-700 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                      <Calendar className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-purple-950 flex items-center gap-1.5 flex-wrap text-xs">
+                        <span>Найдено совпадение с «Плановые работы»</span>
+                        <span className="px-2 py-0.5 rounded-full bg-purple-700 text-white font-mono font-bold text-[10px]">
+                          {addressSimilarData.plannedTickets.length}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-purple-800 mt-0.5">
+                        По адресу «{formatStreetDisplay(street, streets)}, д. {houseNumber}
+                        {building ? ` корп. ${building}` : ''}» уже есть{' '}
+                        {addressSimilarData.plannedTickets.length === 1
+                          ? 'заявка'
+                          : 'заявки'}{' '}
+                        в разделе «Плановые работы»:
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewFilter('planned');
+                      setShowReviewModal(true);
+                    }}
+                    className="px-3 py-1.5 bg-purple-700 hover:bg-purple-800 text-white font-bold rounded-xl text-[11px] transition-all shrink-0 shadow-xs flex items-center gap-1.5 cursor-pointer self-start sm:self-auto active:scale-95"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>Сверить все ({addressSimilarData.plannedTickets.length})</span>
+                  </button>
+                </div>
+
+                {/* Список найденных заявок из «Плановые работы» */}
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-0.5">
+                  {addressSimilarData.plannedTickets.slice(0, 3).map((pt) => {
+                    const ptStatusClass =
+                      pt.status === 'completed'
+                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                        : pt.status === 'in_progress'
+                        ? 'bg-amber-100 text-amber-800 border-amber-300'
+                        : 'bg-rose-100 text-rose-800 border-rose-300';
+                    const ptStatusLabel =
+                      pt.status === 'completed'
+                        ? 'Выполнена'
+                        : pt.status === 'in_progress'
+                        ? 'В работе'
+                        : 'Запланирована';
+
+                    return (
+                      <div
+                        key={pt.id}
+                        className="p-2.5 rounded-xl bg-white/95 border border-purple-200 hover:border-purple-400 shadow-2xs transition-all space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono font-extrabold text-purple-950 text-xs">
+                              {pt.number}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${ptStatusClass}`}
+                            >
+                              {ptStatusLabel}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-900 border border-purple-200 flex items-center gap-1">
+                              <Calendar className="w-2.5 h-2.5" />
+                              <span>Плановые</span>
+                            </span>
+                            {(pt.apartment || pt.location_value) && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                {pt.apartment ? `кв. ${pt.apartment}` : pt.location_value}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[10px] text-slate-500 font-mono flex items-center gap-1">
+                              <Clock className="w-3 h-3 text-purple-500" />
+                              <span>
+                                {pt.execution_date
+                                  ? `План: ${pt.execution_date}`
+                                  : pt.date}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (onOpenTicket) {
+                                  onOpenTicket(pt);
+                                } else {
+                                  setReviewFilter('planned');
+                                  setShowReviewModal(true);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-900 font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Открыть заявку</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="font-bold text-slate-900 text-xs leading-snug">
+                          {pt.title}
+                        </div>
+
+                        {pt.description && pt.description !== pt.title && (
+                          <div className="text-[11px] text-slate-600 line-clamp-2">
+                            {pt.description}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 pt-1 border-t border-purple-100/80">
+                          <span className="flex items-center gap-1">
+                            <MapPin className="w-3 h-3 text-purple-600 shrink-0" />
+                            <span>{formatTicketAddressWithNewStreet(pt, streets)}</span>
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <User className="w-3 h-3 text-purple-600 shrink-0" />
+                            <span>Исполнитель: {pt.assignee || 'Не назначен'}</span>
+                          </span>
+                        </div>
+
+                        {(pt.future_plan || pt.work_description || pt.worker_report) && (
+                          <div className="text-[11px] bg-purple-50/70 border border-purple-100 rounded-lg px-2 py-1 text-purple-950 space-y-0.5">
+                            {pt.work_description && (
+                              <div>
+                                <span className="font-bold">Работы:</span> {pt.work_description}
+                              </div>
+                            )}
+                            {pt.future_plan && (
+                              <div>
+                                <span className="font-bold">План работ:</span> {pt.future_plan}
+                              </div>
+                            )}
+                            {pt.worker_report && (
+                              <div className="text-emerald-800">
+                                <span className="font-bold">Отчёт:</span> {pt.worker_report}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {addressSimilarData.plannedTickets.length > 3 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReviewFilter('planned');
+                        setShowReviewModal(true);
+                      }}
+                      className="w-full py-1.5 rounded-xl bg-purple-100/80 hover:bg-purple-200/80 text-purple-900 font-bold text-[11px] transition-colors cursor-pointer text-center"
+                    >
+                      Показать ещё {addressSimilarData.plannedTickets.length - 3} плановых заявок...
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
 
             {/* Location Type & Specification (Apartment / Entrance / Technical / etc.) */}
@@ -962,51 +1131,6 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
                     className="w-full px-3 py-1.5 rounded-xl border border-purple-200 bg-white font-medium text-xs focus:ring-2 focus:ring-purple-400"
                   />
                 </div>
-              </div>
-            )}
-
-            {/* Предупреждение о сверке с Плановыми работами по адресу */}
-            {addressSimilarData.plannedTickets.length > 0 && (
-              <div className="p-3.5 rounded-2xl bg-gradient-to-r from-purple-50 via-purple-100/80 to-indigo-50 border-2 border-purple-400 text-purple-950 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in mt-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-purple-700 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
-                    <Calendar className="w-4 h-4" />
-                  </div>
-                  <div className="text-xs min-w-0">
-                    <div className="font-extrabold text-purple-950 flex items-center gap-1.5 flex-wrap">
-                      <span>Сверка с «Плановые работы»: по этому адресу есть работы в плане</span>
-                      <span className="px-2 py-0.5 rounded-full bg-purple-700 text-white font-mono font-bold text-[10px]">
-                        {addressSimilarData.plannedTickets.length}
-                      </span>
-                    </div>
-                    <div className="text-purple-800 text-[11px] mt-1 space-y-0.5">
-                      {addressSimilarData.plannedTickets.slice(0, 2).map((pt) => (
-                        <div key={pt.id} className="truncate">
-                          • №{pt.number}: <strong>{pt.title}</strong>{' '}
-                          <span className="opacity-75">
-                            ({pt.status === 'completed' ? 'Выполнена' : pt.status === 'in_progress' ? 'В работе' : 'Запланирована'})
-                          </span>
-                        </div>
-                      ))}
-                      {addressSimilarData.plannedTickets.length > 2 && (
-                        <div className="text-[10px] text-purple-600 font-semibold">
-                          и ещё {addressSimilarData.plannedTickets.length - 2} плановых работ...
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setReviewFilter('planned');
-                    setShowReviewModal(true);
-                  }}
-                  className="px-3.5 py-2 bg-purple-700 hover:bg-purple-800 text-white font-bold rounded-xl text-xs transition-all shrink-0 shadow-xs flex items-center gap-1.5 cursor-pointer self-start sm:self-auto active:scale-95"
-                >
-                  <History className="w-3.5 h-3.5" />
-                  <span>Сверить с плановыми ({addressSimilarData.plannedTickets.length})</span>
-                </button>
               </div>
             )}
 
@@ -1587,8 +1711,10 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
             )}
           </div>
 
+          </div>
+
           {/* Actions */}
-          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-purple-100">
+          <div className="flex items-center justify-end gap-2.5 pt-3 mt-2 border-t border-purple-100 shrink-0">
             <button
               type="button"
               onClick={handleCloseModal}
@@ -1742,11 +1868,11 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
         {/* PREVIOUS TICKETS & PLANNED WORKS REVIEW MODAL */}
         {showReviewModal && (
           <div
-            className="fixed inset-0 z-70 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150"
+            className="fixed inset-0 z-70 bg-black/60 backdrop-blur-xs flex items-center justify-center px-3 py-3 sm:p-4 animate-in fade-in duration-150"
             onClick={() => setShowReviewModal(false)}
           >
             <div
-              className="bg-white rounded-2xl max-w-3xl w-full p-4 sm:p-6 border border-purple-200 shadow-2xl space-y-4 text-xs animate-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col"
+              className="bg-white rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl h-[90vh] max-h-[90vh] p-3.5 sm:p-6 border border-purple-200 shadow-2xl space-y-4 text-xs animate-in zoom-in-95 duration-150 flex flex-col overflow-hidden box-border"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start justify-between border-b border-purple-100 pb-3">
@@ -1994,8 +2120,21 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-400 font-mono">
-                            {t.date} {t.createdTime || ''}
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-[11px] text-slate-400 font-mono">
+                              {t.execution_date ? `План: ${t.execution_date} • ` : ''}
+                              {t.date} {t.createdTime || ''}
+                            </div>
+                            {onOpenTicket && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenTicket(t)}
+                                className="px-2.5 py-1 rounded-lg bg-purple-100 hover:bg-purple-200 text-purple-900 font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>Открыть</span>
+                              </button>
+                            )}
                           </div>
                         </div>
 
@@ -2008,6 +2147,11 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
                             {t.description}
                           </div>
                         )}
+
+                        <div className="text-[11px] text-slate-600 mb-1.5 flex items-center gap-1">
+                          <MapPin className="w-3 h-3 text-purple-600 shrink-0" />
+                          <span>{formatTicketAddressWithNewStreet(t, streets)}</span>
+                        </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-slate-500 pt-1.5 border-t border-slate-100">
                           <div>
@@ -2033,6 +2177,16 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
                                   ({t.phone})
                                 </span>
                               )}
+                            </div>
+                          )}
+                          {t.work_description && (
+                            <div className="sm:col-span-2 text-slate-700 bg-purple-50/60 p-1.5 rounded-lg border border-purple-100 mt-1">
+                              <span className="font-bold">Работы:</span> {t.work_description}
+                            </div>
+                          )}
+                          {t.future_plan && (
+                            <div className="sm:col-span-2 text-purple-900 bg-purple-50/60 p-1.5 rounded-lg border border-purple-100 mt-1">
+                              <span className="font-bold">План работ:</span> {t.future_plan}
                             </div>
                           )}
                           {t.worker_report && (

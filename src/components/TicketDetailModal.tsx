@@ -362,9 +362,9 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-black/60 backdrop-blur-xs flex items-start sm:items-center justify-center px-3 py-3 sm:p-4">
+    <div className="fixed inset-0 z-[80] overflow-hidden bg-black/60 backdrop-blur-xs flex items-center justify-center px-3 py-3 sm:p-4">
       <div
-        className="rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-3xl p-3.5 sm:p-6 shadow-2xl border transition-all text-xs my-auto max-h-[92vh] overflow-y-auto overflow-x-hidden box-border"
+        className="rounded-2xl w-full max-w-[calc(100vw-24px)] sm:max-w-2xl h-[90vh] max-h-[90vh] p-3.5 sm:p-6 shadow-2xl border text-xs flex flex-col overflow-hidden box-border"
         style={{
           backgroundColor: theme.keyColors.cardBg,
           borderColor: theme.keyColors.cardBorder,
@@ -372,7 +372,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
         }}
       >
         {/* Header */}
-        <div className="flex items-start justify-between pb-3 border-b border-purple-100">
+        <div className="flex items-start justify-between pb-3 border-b border-purple-100 shrink-0">
           <div>
             <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider mb-1">
               <span>Заявка #{ticket.number}</span>
@@ -463,7 +463,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
         </div>
 
         {/* Tab Navigation */}
-        <div className="flex items-center gap-1 border-b border-purple-100 pt-3 pb-2 flex-wrap">
+        <div className="flex items-center gap-1 border-b border-purple-100 pt-3 pb-2 flex-wrap shrink-0">
           <button
             onClick={() => setActiveTab('info')}
             className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
@@ -544,6 +544,8 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
           )}
         </div>
 
+        {/* Fixed-container Scrollable Tab Content */}
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pr-1">
         {/* TAB 1: Svedeniya o zayavke */}
         {activeTab === 'info' && (
           <div className="mt-4 space-y-4">
@@ -1461,6 +1463,7 @@ export const TicketDetailModal: React.FC<TicketDetailModalProps> = ({
             </div>
           </form>
         )}
+        </div>
       </div>
     </div>
   );

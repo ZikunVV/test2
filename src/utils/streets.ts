@@ -572,14 +572,14 @@ export function formatTicketAddressWithNewStreet(
  */
 export function normalizeHouseNumber(val: string): string {
   if (!val) return '';
-  return val.replace(/[\s\-_]/g, '').toLowerCase();
+  return val
+    .replace(/^(?:д\.?|дом|буд\.?|№)\s*/i, '')
+    .replace(/[\s\-_]/g, '')
+    .toLowerCase();
 }
 
 /**
  * Extracts structured address components (street, house number, building) from ticket.
- */
-/**
- * Extracts structured address components from ticket.
  */
 export function extractAddressParts(ticket: Ticket): {
   street: string;
@@ -599,7 +599,7 @@ export function extractAddressParts(ticket: Ticket): {
   const raw = ticket.address || '';
   if (!street || !houseNumber) {
     const m = raw.match(
-      /(?:ул\.|улица|вул\.|вулиця|пр-т|проспект|пер\.|переулок)?\s*([^,]+?),\s*(?:д\.|дом)\s*([^,\s]+)(?:\s*(?:корп\.|корпус)\s*([^,\s]+))?/i
+      /(?:ул\.|улица|вул\.|вулиця|пр-т|пр\.|просп\.|просп|проспект|пер\.|переулок|провулок|бульв\.|бульвар|пл\.|площадь)?\s*([^,]+?),\s*(?:д\.|дом|буд\.)\s*([^,\s]+)(?:,?\s*(?:корп\.|корпус|к\.)\s*([^,\s]+))?/i
     );
     if (m) {
       if (!street) street = m[1].trim();
@@ -607,13 +607,28 @@ export function extractAddressParts(ticket: Ticket): {
       if (!building && m[3]) building = m[3].trim();
     } else {
       const m2 = raw.match(
-        /^([^,]+?),\s*([0-9]+[a-zA-Zа-яА-ЯёЁ\-_/]?)(?:\s*(?:корп\.|корпус|\/)\s*([^,\s]+))?/i
+        /^([^,]+?),\s*(?:д\.|дом)?\s*([0-9]+[a-zA-Zа-яА-ЯёЁ\-_/]?)(?:,?\s*(?:корп\.|корпус|к\.|\/)\s*([^,\s]+))?/i
       );
       if (m2) {
         if (!street) street = m2[1].trim();
         if (!houseNumber) houseNumber = m2[2].trim();
         if (!building && m2[3]) building = m2[3].trim();
+      } else {
+        const m3 = raw.match(
+          /^([^,]+?)\s+(?:д\.|дом)?\s*([0-9]+[a-zA-Zа-яА-ЯёЁ\-/]?)(?:,|\s|$)/i
+        );
+        if (m3) {
+          if (!street) street = m3[1].trim();
+          if (!houseNumber) houseNumber = m3[2].trim();
+        }
       }
+    }
+  }
+
+  if (!building && raw) {
+    const bldMatch = raw.match(/(?:корп\.|корпус)\s*([^,\s]+)/i);
+    if (bldMatch) {
+      building = bldMatch[1].trim();
     }
   }
 
@@ -663,6 +678,17 @@ export function areProblemsSimilar(problem1: string, problem2: string): boolean 
   return false;
 }
 
+function getMergedStreetsForMatching(streets: StreetItem[] = []): StreetItem[] {
+  if (!streets || streets.length === 0) return DEFAULT_STREETS;
+  const merged = [...streets];
+  for (const def of DEFAULT_STREETS) {
+    if (!merged.some((s) => canonicalStreetKey(s.current_name) === canonicalStreetKey(def.current_name))) {
+      merged.push(def);
+    }
+  }
+  return merged;
+}
+
 /**
  * Checks if a ticket strictly matches the specified address (street, house number, and building/корпус).
  * Normalizes all street aliases and historical names.
@@ -681,12 +707,14 @@ export function isSameAddressTicket(
 
   if (!ticketStreetRaw || !ticketHouseRaw) return false;
 
+  const effectiveStreets = getMergedStreetsForMatching(streets);
+
   const normTargetStreet = canonicalStreetKey(
-    normalizeStreetName(targetStreet, streets).officialName || targetStreet
+    normalizeStreetName(targetStreet, effectiveStreets).officialName || targetStreet
   );
 
   const normTicketStreet = canonicalStreetKey(
-    normalizeStreetName(ticketStreetRaw, streets).officialName || ticketStreetRaw
+    normalizeStreetName(ticketStreetRaw, effectiveStreets).officialName || ticketStreetRaw
   );
 
   if (normTargetStreet !== normTicketStreet) return false;
@@ -699,7 +727,7 @@ export function isSameAddressTicket(
   const normTargetBuilding = normalizeHouseNumber(targetBuilding || '');
   const normTicketBuilding = normalizeHouseNumber(ticketBldRaw || '');
 
-  // If building is specified in target, it must match.
+  // If building is specified in both target and ticket, it must match.
   if (normTargetBuilding && normTicketBuilding && normTargetBuilding !== normTicketBuilding) {
     return false;
   }
@@ -741,11 +769,13 @@ export function findSimilarTicketsForAddress(
     };
   }
 
+  const effectiveStreets = getMergedStreetsForMatching(streets);
+
   // 1. All tickets matching this house
   const houseTickets = allTickets
     .filter((t) => {
       if (params.excludeTicketId && t.id === params.excludeTicketId) return false;
-      return isSameAddressTicket(t, params.street, params.houseNumber, params.building, streets);
+      return isSameAddressTicket(t, params.street, params.houseNumber, params.building, effectiveStreets);
     })
     .sort((a, b) => {
       const dateCmp = (b.date || '').localeCompare(a.date || '');
@@ -762,9 +792,17 @@ export function findSimilarTicketsForAddress(
     : [];
 
   // 3. Planned works tickets for this address / house (ticket.planned || ticket.category === 'general')
-  const plannedTickets = houseTickets.filter(
-    (t) => t.planned || t.category === 'general'
-  );
+  // Prioritize active planned tickets (in_progress / in_waiting) before completed ones
+  const plannedTickets = houseTickets
+    .filter((t) => t.planned || t.category === 'general')
+    .sort((a, b) => {
+      const aActive = a.status !== 'completed' ? 0 : 1;
+      const bActive = b.status !== 'completed' ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      const dateCmp = (b.execution_date || b.date || '').localeCompare(a.execution_date || a.date || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (b.number || '').localeCompare(a.number || '', undefined, { numeric: true });
+    });
 
   // 4. Similar problem matches among all house tickets
   const similarProblemTickets =

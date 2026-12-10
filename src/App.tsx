@@ -39,6 +39,10 @@ import {
   canonicalStreetKey,
   replaceAllOldStreetNamesInTickets,
   replaceOldStreetNamesInTicket,
+  extractAddressParts,
+  normalizeStreetName,
+  cleanStreetPrefix,
+  formatTicketAddressWithNewStreet,
 } from './utils/streets';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -86,7 +90,6 @@ import {
 } from './components/DatabaseBackupModal';
 import { VoiceControlModal } from './components/VoiceControlModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
-import { GitHubUploadModal } from './components/GitHubUploadModal';
 
 import {
   Search,
@@ -98,6 +101,8 @@ import {
   Radio,
   LayoutGrid,
   StretchHorizontal,
+  MapPin,
+  Sparkles,
 } from 'lucide-react';
 
 function loadStorage<T>(key: string, fallback: T): T {
@@ -677,8 +682,8 @@ export default function App() {
   const canViewPersonalTasks = true;
   const canUseVoiceControl = true;
   const canUseVoiceReminder = true;
-  const canAccessDatabase = true;
-  const canAccessProject = true;
+  const canAccessDatabase = isAdmin || Boolean(currentUser?.permissions?.includes('database_backup'));
+  const canAccessProject = isAdmin || Boolean(currentUser?.permissions?.includes('project_download'));
 
   // Planned ticket modal prefill state
   const [newTicketPrefilledDate, setNewTicketPrefilledDate] = useState<
@@ -1299,6 +1304,12 @@ export default function App() {
   // Filter & Search state (Main Work List)
   const [activeFilter, setActiveFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [streetSearchQuery, setStreetSearchQuery] = useState<string>('');
+  const [isHomeStreetSuggestionsOpen, setIsHomeStreetSuggestionsOpen] = useState<boolean>(false);
+  const [selectedHomeStreetNotice, setSelectedHomeStreetNotice] = useState<{
+    oldName: string;
+    newName: string;
+  } | null>(null);
   const [selectedAddressFilter, setSelectedAddressFilter] =
     useState<string>('all');
 
@@ -1320,7 +1331,6 @@ export default function App() {
     useState<boolean>(false);
   const [isInsightsOpen, setIsInsightsOpen] = useState<boolean>(false);
   const [isProfileEditModalOpen, setIsProfileEditModalOpen] = useState<boolean>(false);
-  const [isGitHubModalOpen, setIsGitHubModalOpen] = useState<boolean>(false);
 
   const handleSaveUserProfile = (updates: {
     username: string;
@@ -1576,6 +1586,149 @@ export default function App() {
     [notifications]
   );
 
+  const baseHomeStreets = useMemo(() => {
+    return streets && streets.length > 0 ? streets : DEFAULT_STREETS;
+  }, [streets]);
+
+  const findHomeMatchedOldAlias = (rawInput: string, oldNamesStr: string): string | null => {
+    const qLower = rawInput.trim().toLowerCase();
+    const qClean = cleanStreetPrefix(rawInput).toLowerCase();
+    const qCanon = canonicalStreetKey(rawInput);
+    if (!qLower || !oldNamesStr) return null;
+
+    const aliases = oldNamesStr
+      .split(/[,;]/)
+      .map((a) => a.trim())
+      .filter(Boolean);
+
+    for (const alias of aliases) {
+      const aLower = alias.toLowerCase();
+      const aClean = cleanStreetPrefix(alias).toLowerCase();
+      const aCanon = canonicalStreetKey(alias);
+      if (
+        (qCanon.length >= 2 && aCanon.includes(qCanon)) ||
+        (qClean.length >= 2 && aClean.includes(qClean)) ||
+        (qLower.length >= 2 && aLower.includes(qLower))
+      ) {
+        return alias;
+      }
+    }
+    return null;
+  };
+
+  const allHomeKnownStreetItems = useMemo(() => {
+    const map = new Map<string, { name: string; oldNames: string }>();
+
+    baseHomeStreets.forEach((s) => {
+      const clean = (s.current_name || '').trim();
+      if (!clean) return;
+      const key = canonicalStreetKey(clean) || clean.toLocaleLowerCase('ru-RU');
+      map.set(key, {
+        name: clean,
+        oldNames: s.old_names || '',
+      });
+    });
+
+    currentOrgTickets.forEach((t) => {
+      let st = (t.street || '').trim();
+      if (!st && t.address) {
+        st = extractAddressParts(t).street;
+      }
+      if (!st) return;
+      const norm = normalizeStreetName(st, baseHomeStreets);
+      const official = norm.officialName || st;
+      const key = canonicalStreetKey(official) || official.toLocaleLowerCase('ru-RU');
+      if (!map.has(key)) {
+        map.set(key, { name: official, oldNames: '' });
+      }
+    });
+
+    return Array.from(map.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, 'ru', { sensitivity: 'base' })
+    );
+  }, [baseHomeStreets, currentOrgTickets]);
+
+  const matchingHomeStreetSuggestions = useMemo(() => {
+    const rawQ = streetSearchQuery.trim().toLowerCase();
+    const cleanQ = cleanStreetPrefix(streetSearchQuery).toLowerCase();
+    const canonQ = canonicalStreetKey(streetSearchQuery);
+
+    if (!rawQ) {
+      return allHomeKnownStreetItems.slice(0, 12).map((item) => ({
+        ...item,
+        matchedOldAlias: null as string | null,
+      }));
+    }
+
+    const oldMatchedItems: Array<{ name: string; oldNames: string; matchedOldAlias: string | null }> = [];
+    const currentMatchedItems: Array<{ name: string; oldNames: string; matchedOldAlias: string | null }> = [];
+
+    allHomeKnownStreetItems.forEach((item) => {
+      const itemCanon = canonicalStreetKey(item.name);
+      const itemLower = item.name.toLowerCase();
+      const matchedOld = findHomeMatchedOldAlias(streetSearchQuery, item.oldNames);
+
+      if (matchedOld && (!canonQ || itemCanon !== canonQ)) {
+        oldMatchedItems.push({ ...item, matchedOldAlias: matchedOld });
+      } else if (
+        itemLower.includes(rawQ) ||
+        (cleanQ && cleanStreetPrefix(item.name).toLowerCase().includes(cleanQ)) ||
+        (canonQ && itemCanon.includes(canonQ))
+      ) {
+        currentMatchedItems.push({ ...item, matchedOldAlias: matchedOld });
+      }
+    });
+
+    return [...oldMatchedItems, ...currentMatchedItems];
+  }, [streetSearchQuery, allHomeKnownStreetItems]);
+
+  const homeOldStreetChoiceCandidate = useMemo(() => {
+    const trimmed = streetSearchQuery.trim();
+    if (trimmed.length < 2) return null;
+
+    const norm = normalizeStreetName(trimmed, baseHomeStreets);
+    if (
+      norm.isNormalized &&
+      norm.officialName &&
+      canonicalStreetKey(norm.officialName) !== canonicalStreetKey(trimmed)
+    ) {
+      return {
+        oldName: norm.matchedOldName || trimmed,
+        newName: norm.officialName,
+      };
+    }
+
+    const qCanon = canonicalStreetKey(trimmed);
+    const qClean = cleanStreetPrefix(trimmed).toLowerCase();
+    if (qCanon.length >= 3 || qClean.length >= 3) {
+      for (const s of baseHomeStreets) {
+        if (!s.old_names) continue;
+        const matchedAlias = findHomeMatchedOldAlias(trimmed, s.old_names);
+        if (
+          matchedAlias &&
+          canonicalStreetKey(s.current_name) !== qCanon
+        ) {
+          return {
+            oldName: matchedAlias,
+            newName: s.current_name,
+          };
+        }
+      }
+    }
+
+    return null;
+  }, [streetSearchQuery, baseHomeStreets]);
+
+  const handleSelectHomeNewStreetName = (newName: string, oldName?: string | null) => {
+    setStreetSearchQuery(newName);
+    setIsHomeStreetSuggestionsOpen(false);
+    if (oldName) {
+      setSelectedHomeStreetNotice({ oldName, newName });
+    } else {
+      setSelectedHomeStreetNotice(null);
+    }
+  };
+
   // Filtered tickets on Home screen (strictly from currentOrgTickets)
   const filteredTickets = useMemo(() => {
     return currentOrgTickets.filter((ticket) => {
@@ -1606,18 +1759,55 @@ export default function App() {
 
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
+        const formattedAddr = formatTicketAddressWithNewStreet(ticket, baseHomeStreets).toLowerCase();
         const matchesTitle = ticket.title.toLowerCase().includes(query);
-        const matchesAddress = ticket.address.toLowerCase().includes(query);
+        const matchesAddress = ticket.address.toLowerCase().includes(query) || formattedAddr.includes(query);
         const matchesNumber = ticket.number.toLowerCase().includes(query);
         const matchesAssignee = ticket.assignee.toLowerCase().includes(query);
-        return (
-          matchesTitle || matchesAddress || matchesNumber || matchesAssignee
-        );
+        if (!(matchesTitle || matchesAddress || matchesNumber || matchesAssignee)) {
+          return false;
+        }
+      }
+
+      if (streetSearchQuery.trim()) {
+        const rawStreetQ = streetSearchQuery.trim().toLowerCase();
+        const cleanStreetQ = cleanStreetPrefix(streetSearchQuery).toLowerCase();
+        const canonStreetQ = canonicalStreetKey(streetSearchQuery);
+        const parts = extractAddressParts(ticket);
+        const ticketStreetRaw = (ticket.street || parts.street || '').trim();
+        const ticketNorm = normalizeStreetName(ticketStreetRaw, baseHomeStreets);
+        const ticketCanon = canonicalStreetKey(ticketNorm.officialName || ticketStreetRaw);
+        const formattedAddr = formatTicketAddressWithNewStreet(ticket, baseHomeStreets).toLowerCase();
+
+        const matchingDirectoryKeys = new Set<string>();
+        const queryNorm = normalizeStreetName(streetSearchQuery, baseHomeStreets);
+        if (queryNorm.officialName) {
+          const k = canonicalStreetKey(queryNorm.officialName);
+          if (k) matchingDirectoryKeys.add(k);
+        }
+        baseHomeStreets.forEach((s) => {
+          const curCanon = canonicalStreetKey(s.current_name);
+          if (
+            (canonStreetQ && curCanon.includes(canonStreetQ)) ||
+            findHomeMatchedOldAlias(streetSearchQuery, s.old_names || '')
+          ) {
+            if (curCanon) matchingDirectoryKeys.add(curCanon);
+          }
+        });
+
+        const matchesStreet =
+          (ticketCanon && matchingDirectoryKeys.has(ticketCanon)) ||
+          (canonStreetQ && ticketCanon && ticketCanon.includes(canonStreetQ)) ||
+          (cleanStreetQ && ticketStreetRaw.toLowerCase().includes(cleanStreetQ)) ||
+          (ticket.address || '').toLowerCase().includes(rawStreetQ) ||
+          formattedAddr.includes(rawStreetQ);
+
+        if (!matchesStreet) return false;
       }
 
       return true;
     });
-  }, [currentOrgTickets, activeFilter, searchQuery, selectedAddressFilter]);
+  }, [currentOrgTickets, activeFilter, searchQuery, streetSearchQuery, selectedAddressFilter, baseHomeStreets]);
 
   // Handlers for Ticket Actions
   const handleAcceptTicketDirect = (ticketId: string) => {
@@ -1835,6 +2025,7 @@ export default function App() {
   };
 
   const handleDownloadProject = async () => {
+    if (!canAccessProject) return;
     try {
       setIsDownloadingProject(true);
       await downloadProjectArchive({
@@ -1848,7 +2039,6 @@ export default function App() {
           auditLogs,
         },
       });
-      setIsGitHubModalOpen(true);
     } catch (err) {
       console.error('Failed to download project archive:', err);
       alert('Не удалось создать архив проекта. Пожалуйста, попробуйте снова.');
@@ -2718,8 +2908,9 @@ export default function App() {
     );
   };
 
-  // Database Backup, Restore and Clear Handlers (Chief Administrator)
+  // Database Backup, Restore and Clear Handlers (Chief Administrator / users with database_backup permission)
   const handleRestoreDatabase = (backup: DatabaseBackupPayload) => {
+    if (!canAccessDatabase) return;
     setHouses(backup.houses || []);
     setTickets(backup.tickets || []);
     if (backup.streets && backup.streets.length > 0) setStreets(backup.streets);
@@ -2756,6 +2947,7 @@ export default function App() {
   };
 
   const handleClearDatabase = () => {
+    if (!canAccessDatabase) return;
     setHouses([]);
     setTickets([]);
     setPersonalTasks([]);
@@ -2825,6 +3017,9 @@ export default function App() {
   const handleResetFilters = () => {
     setActiveFilter('all');
     setSearchQuery('');
+    setStreetSearchQuery('');
+    setIsHomeStreetSuggestionsOpen(false);
+    setSelectedHomeStreetNotice(null);
     setSelectedAddressFilter('all');
     setSelectedTicketId(null);
   };
@@ -2929,7 +3124,6 @@ export default function App() {
               canAccessProject={canAccessProject}
               onOpenBackupModal={canAccessDatabase ? () => setIsBackupModalOpen(true) : undefined}
               onDownloadProject={canAccessProject ? handleDownloadProject : undefined}
-              onOpenGitHubGuide={() => setIsGitHubModalOpen(true)}
               isDownloadingProject={isDownloadingProject}
               currentUser={currentUser}
             />
@@ -3265,8 +3459,8 @@ export default function App() {
 
                   {/* 5. WORK LIST SECTION ("Список работ") */}
                   <div className="space-y-4 pt-2">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 border-b border-purple-100 gap-3">
-                      <div className="flex items-center gap-3">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-2 border-b border-purple-100 gap-3">
+                      <div className="flex items-center gap-3 shrink-0">
                         <h3
                           className="text-lg font-bold"
                           style={{ color: theme.keyColors.textPrimary }}
@@ -3278,25 +3472,117 @@ export default function App() {
                         </span>
                       </div>
 
-                      {/* Поисковая строка по журналу заявок на Главной + кнопка переключения вида в правом углу */}
-                      <div className="flex items-center gap-2 w-full sm:w-auto">
-                        <div className="relative w-full sm:w-80 md:w-96">
+                      {/* Основной поиск + Отдельный поиск по улице + кнопка переключения вида */}
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 lg:justify-end min-w-0">
+                        <div className="relative flex-1 min-w-0 sm:max-w-xs md:max-w-xs">
                           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-purple-500" />
                           <input
                             type="text"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            placeholder="Поиск: номер заявки, адрес, работа, мастер..."
+                            placeholder="Поиск: № заявки, работа, мастер..."
                             className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400 bg-white shadow-2xs text-slate-800 font-medium placeholder:text-slate-400 transition-all"
                           />
                           {searchQuery && (
                             <button
+                              type="button"
                               onClick={() => setSearchQuery('')}
-                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-700 p-1"
-                              title="Очистить поиск"
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                              title="Очистить общий поиск"
                             >
-                              ✕
+                              <X className="w-3.5 h-3.5" />
                             </button>
+                          )}
+                        </div>
+
+                        {/* Отдельный поиск для улицы рядом с основным поиском */}
+                        <div className="relative flex-1 min-w-0 sm:max-w-xs md:max-w-xs">
+                          <MapPin className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-purple-600" />
+                          <input
+                            type="text"
+                            value={streetSearchQuery}
+                            onChange={(e) => {
+                              setStreetSearchQuery(e.target.value);
+                              setIsHomeStreetSuggestionsOpen(true);
+                              if (selectedHomeStreetNotice) {
+                                setSelectedHomeStreetNotice(null);
+                              }
+                            }}
+                            onFocus={() => setIsHomeStreetSuggestionsOpen(true)}
+                            onBlur={() => {
+                              setTimeout(() => setIsHomeStreetSuggestionsOpen(false), 200);
+                            }}
+                            placeholder="Поиск по улице (новое или старое назв.)..."
+                            className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-400 bg-white shadow-2xs text-slate-800 font-medium placeholder:text-slate-400 transition-all"
+                            autoComplete="off"
+                          />
+                          {streetSearchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStreetSearchQuery('');
+                                setIsHomeStreetSuggestionsOpen(false);
+                                setSelectedHomeStreetNotice(null);
+                              }}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                              title="Очистить поиск по улице"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
+                          {/* Выпадающий список улиц с выбором нового названия при вводе старого */}
+                          {isHomeStreetSuggestionsOpen && matchingHomeStreetSuggestions.length > 0 && (
+                            <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-white rounded-xl border border-purple-200 shadow-xl max-h-64 overflow-y-auto divide-y divide-purple-50 animate-in fade-in">
+                              <div className="px-2.5 py-1.5 bg-purple-50 text-[10px] font-extrabold text-purple-800 uppercase tracking-wider flex items-center justify-between sticky top-0 backdrop-blur-xs">
+                                <span>Выбор улицы ({matchingHomeStreetSuggestions.length})</span>
+                                <span className="text-[9px] text-purple-600 font-semibold">Выберите новое название</span>
+                              </div>
+                              {matchingHomeStreetSuggestions.map((item) => (
+                                <button
+                                  key={item.name}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    handleSelectHomeNewStreetName(item.name, item.matchedOldAlias);
+                                  }}
+                                  className={`w-full px-3 py-2 text-left text-xs hover:bg-purple-50 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                    item.matchedOldAlias ? 'bg-amber-50/60 hover:bg-amber-50' : ''
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-extrabold text-slate-900 truncate flex items-center gap-1.5">
+                                      <span>{item.name}</span>
+                                      {item.matchedOldAlias && (
+                                        <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
+                                          Новое название
+                                        </span>
+                                      )}
+                                    </div>
+                                    {item.oldNames && (
+                                      <div className="text-[10px] text-slate-500 truncate mt-0.5">
+                                        {item.matchedOldAlias ? (
+                                          <span>
+                                            Старое название: <strong className="text-amber-800">{item.matchedOldAlias}</strong>
+                                          </span>
+                                        ) : (
+                                          <span>Прежнее назв.: {item.oldNames}</span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span
+                                    className={`text-[10px] px-2 py-0.5 rounded-lg font-bold shrink-0 ${
+                                      item.matchedOldAlias
+                                        ? 'bg-purple-700 text-white shadow-2xs'
+                                        : 'bg-purple-100 text-purple-800'
+                                    }`}
+                                  >
+                                    {item.matchedOldAlias ? 'Выбрать новое' : 'Выбрать'}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
                           )}
                         </div>
 
@@ -3304,7 +3590,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => handleSetHomeCardLayout(homeCardLayout === 'compact' ? 'expanded' : 'compact')}
-                          className={`p-2 rounded-xl border transition-all cursor-pointer shadow-2xs flex items-center justify-center shrink-0 ${
+                          className={`p-2 rounded-xl border transition-all cursor-pointer shadow-2xs flex items-center justify-center shrink-0 self-start sm:self-auto ${
                             homeCardLayout === 'expanded'
                               ? 'bg-purple-700 text-white border-purple-800 ring-2 ring-purple-300 shadow-xs'
                               : 'bg-white text-purple-800 border-purple-200 hover:bg-purple-50 hover:border-purple-300'
@@ -3325,8 +3611,53 @@ export default function App() {
                       </div>
                     </div>
 
+                    {/* Интерактивная подсказка выбора нового названия при вводе старого названия улицы */}
+                    {homeOldStreetChoiceCandidate && (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 animate-in fade-in">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span className="leading-snug">
+                            Введено старое название «<strong>{homeOldStreetChoiceCandidate.oldName}</strong>» — выбрать новое название улицы:{' '}
+                            <strong className="text-purple-900">«{homeOldStreetChoiceCandidate.newName}»</strong>?
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSelectHomeNewStreetName(
+                              homeOldStreetChoiceCandidate.newName,
+                              homeOldStreetChoiceCandidate.oldName
+                            )
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-purple-700 hover:bg-purple-800 text-white font-bold text-[11px] shadow-2xs transition-all cursor-pointer shrink-0 self-start sm:self-auto active:scale-95"
+                        >
+                          Выбрать «{homeOldStreetChoiceCandidate.newName}»
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Подтверждение после выбора нового названия */}
+                    {!homeOldStreetChoiceCandidate && selectedHomeStreetNotice && (
+                      <div className="p-2 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 text-[11px] flex items-center justify-between gap-2 animate-in fade-in">
+                        <div className="flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-purple-700 shrink-0" />
+                          <span>
+                            Выбрано новое название «<strong>{selectedHomeStreetNotice.newName}</strong>» (вместо «{selectedHomeStreetNotice.oldName}»).
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedHomeStreetNotice(null)}
+                          className="text-purple-600 hover:text-purple-950 font-bold px-1 cursor-pointer"
+                          title="Скрыть уведомление"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
+
                     {/* Active filter and search chips */}
-                    {(activeFilter !== 'all' || searchQuery.trim()) && (
+                    {(activeFilter !== 'all' || searchQuery.trim() || streetSearchQuery.trim()) && (
                       <div className="flex items-center gap-2 pt-1 text-xs flex-wrap">
                         {activeFilter !== 'all' && (
                           <div className="flex items-center gap-1.5">
@@ -3358,6 +3689,24 @@ export default function App() {
                                 onClick={() => setSearchQuery('')}
                                 className="hover:text-rose-600 font-bold ml-1"
                                 title="Очистить поиск"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          </div>
+                        )}
+                        {streetSearchQuery.trim() && (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-slate-500">Улица:</span>
+                            <span className="px-2.5 py-0.5 rounded-full font-bold bg-purple-100 text-purple-900 border border-purple-200 flex items-center gap-1.5">
+                              <span>«{streetSearchQuery}»</span>
+                              <button
+                                onClick={() => {
+                                  setStreetSearchQuery('');
+                                  setSelectedHomeStreetNotice(null);
+                                }}
+                                className="hover:text-rose-600 font-bold ml-1"
+                                title="Очистить поиск по улице"
                               >
                                 ×
                               </button>
@@ -3442,10 +3791,11 @@ export default function App() {
           houses={currentOrgHouses}
           streets={streets}
           people={personalPeople}
-          tickets={tickets}
+          tickets={currentOrgTickets}
           prefilledDate={newTicketPrefilledDate}
           isPlannedDefault={isNewTicketPlanned}
           onCreateTicket={handleCreateTicket}
+          onOpenTicket={(t) => setSelectedTicketForDetail(t)}
           onAddStreet={handleAddStreet}
           canInspectWorker={canViewEmployeeCard}
           canViewEmployeePhone={canViewEmployeePhone}
@@ -3616,17 +3966,6 @@ export default function App() {
         gradient={currentGradient}
         showFlatFallback={showFlatFallback}
         onSaveProfile={handleSaveUserProfile}
-      />
-
-      {/* Инструкция и решение ошибки загрузки на GitHub (Yowza, that's a lot of files) */}
-      <GitHubUploadModal
-        isOpen={isGitHubModalOpen}
-        onClose={() => setIsGitHubModalOpen(false)}
-        theme={theme}
-        gradient={currentGradient}
-        showFlatFallback={showFlatFallback}
-        onDownloadProjectAgain={handleDownloadProject}
-        isDownloading={isDownloadingProject}
       />
 
       {/* Visual Signal-Alert Banner (Всплывающий сигнал-оповещение сверху экрана — компактный на телефоне по ширине заявок) */}
