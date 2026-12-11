@@ -83,6 +83,9 @@ import {
   triggerDeviceVibration,
   sendBrowserNotification,
   setBackgroundKeepAliveActive,
+  unlockMobileAudio,
+  requestBackgroundNotificationPermission,
+  getNotificationPermissionStatus,
 } from './utils/soundAlerts';
 import {
   DatabaseBackupModal,
@@ -90,6 +93,10 @@ import {
 } from './components/DatabaseBackupModal';
 import { VoiceControlModal } from './components/VoiceControlModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
+import {
+  BackgroundModeOverlay,
+  BackgroundAlertPreview,
+} from './components/BackgroundModeOverlay';
 
 import {
   Search,
@@ -714,6 +721,30 @@ export default function App() {
     soundSettingsRef.current = soundSettings;
   }, [soundSettings]);
 
+  // Активный "Фоновый режим" для телефона и ПК (звук и уведомления при свёрнутом приложении)
+  const [isBackgroundAppMode, setIsBackgroundAppMode] = useState<boolean>(false);
+  const [bgNotifPermission, setBgNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getNotificationPermissionStatus()
+  );
+  const [bgReceivedMessagesCount, setBgReceivedMessagesCount] = useState<number>(0);
+  const [bgReceivedTicketsCount, setBgReceivedTicketsCount] = useState<number>(0);
+  const [lastBgAlert, setLastBgAlert] = useState<BackgroundAlertPreview | null>(null);
+
+  const isBackgroundAppModeRef = useRef<boolean>(false);
+  useEffect(() => {
+    isBackgroundAppModeRef.current = isBackgroundAppMode;
+  }, [isBackgroundAppMode]);
+
+  const currentUserIdRef = useRef<number | undefined>(currentUserId);
+  useEffect(() => {
+    currentUserIdRef.current = currentUserId;
+  }, [currentUserId]);
+
+  const isAdminRef = useRef<boolean>(isAdmin);
+  useEffect(() => {
+    isAdminRef.current = isAdmin;
+  }, [isAdmin]);
+
   useEffect(() => {
     setSoundSettings(loadUserSoundSettings(currentUserId));
   }, [currentUserId]);
@@ -723,6 +754,69 @@ export default function App() {
     saveUserSoundSettings(currentUserId, next);
   };
 
+  const handleRequestBgNotifPermission = async () => {
+    const perm = await requestBackgroundNotificationPermission();
+    setBgNotifPermission(perm);
+    if (perm === 'granted') {
+      const nextCfg = { ...soundSettingsRef.current, enableBrowserPush: true };
+      handleUpdateSoundSettings(nextCfg);
+    }
+  };
+
+  const handleEnterBackgroundMode = () => {
+    // Синхронно внутри клика пользователя разблокируем звук и запускаем фоновый аудио-канал телефона
+    unlockMobileAudio();
+    setBackgroundKeepAliveActive(true);
+    setBgReceivedMessagesCount(0);
+    setBgReceivedTicketsCount(0);
+    setLastBgAlert(null);
+    setIsBackgroundAppMode(true);
+    setBgNotifPermission(getNotificationPermissionStatus());
+
+    requestBackgroundNotificationPermission().then((perm) => {
+      setBgNotifPermission(perm);
+      if (perm === 'granted') {
+        if (!soundSettingsRef.current.enableBrowserPush) {
+          handleUpdateSoundSettings({
+            ...soundSettingsRef.current,
+            enableBrowserPush: true,
+          });
+        }
+        sendBrowserNotification(
+          'Фоновый режим WORKFLOW включён',
+          'Приложение продолжает слушать сообщения и заявки. Вы можете свернуть окно на телефоне.',
+          { type: 'background_ready' }
+        );
+      }
+    });
+  };
+
+  const handleExitBackgroundMode = () => {
+    setIsBackgroundAppMode(false);
+    const hasPendingReminders = personalTasks.some(
+      (t) => t.status !== 'completed' && !t.reminder_fired && Boolean(t.reminder_at_iso)
+    );
+    if (!isBgWatcherMode && !hasPendingReminders) {
+      setBackgroundKeepAliveActive(false);
+    }
+  };
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'BG_NOTIFICATION_CLICK') {
+        setIsBackgroundAppMode(false);
+        if (event.data?.data?.type === 'new_message') {
+          setIsAdminMessagesOpen(true);
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, []);
+
   const triggerAlertSignal = (
     type: AlertEventType,
     title: string,
@@ -730,10 +824,12 @@ export default function App() {
     forceTest: boolean = false
   ) => {
     const cfg = soundSettingsRef.current;
-    if (!forceTest && !cfg.masterEnabled) return;
+    const inBgMode = isBackgroundAppModeRef.current;
+    if (!forceTest && !cfg.masterEnabled && !inBgMode) return;
 
     const isEventEnabled =
       forceTest ||
+      inBgMode ||
       (type === 'new_ticket' && cfg.enableNewTicket) ||
       (type === 'urgent_ticket' && cfg.enableUrgentTicket) ||
       (type === 'ticket_status' && cfg.enableTicketStatus) ||
@@ -753,24 +849,39 @@ export default function App() {
         ? cfg.taskSoundVariant
         : cfg.normalSoundVariant;
 
-    if (cfg.masterEnabled || forceTest) {
+    const playVolume = inBgMode ? Math.max(85, cfg.volume) : cfg.volume;
+
+    if (cfg.masterEnabled || forceTest || inBgMode) {
       if (type === 'personal_task') {
-        playReminderAlarm5Seconds(variantId, Math.max(95, cfg.volume));
+        playReminderAlarm5Seconds(variantId, Math.max(95, playVolume));
       } else {
-        playSoundVariant(variantId, cfg.volume);
+        playSoundVariant(variantId, playVolume, inBgMode);
       }
     }
 
-    if (cfg.enableVibration || type === 'personal_task') {
+    if (cfg.enableVibration || inBgMode || type === 'personal_task') {
       triggerDeviceVibration(type === 'urgent_ticket', type === 'personal_task');
     }
 
     if (cfg.enableVoiceAnnounce) {
-      speakAlertText(`${title}. ${description}`, cfg.volume);
+      speakAlertText(`${title}. ${description}`, playVolume);
     }
 
-    if (cfg.enableBrowserPush) {
-      sendBrowserNotification(title, description);
+    if (cfg.enableBrowserPush || inBgMode) {
+      sendBrowserNotification(title, description, { type });
+    }
+
+    if (inBgMode && !forceTest) {
+      const nowStr = new Date().toLocaleTimeString('ru-RU', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setLastBgAlert({ type, title, description, time: nowStr });
+      if (type === 'new_message') {
+        setBgReceivedMessagesCount((c) => c + 1);
+      } else if (type === 'new_ticket' || type === 'urgent_ticket') {
+        setBgReceivedTicketsCount((c) => c + 1);
+      }
     }
 
     if (cfg.enableVisualBanner || forceTest) {
@@ -786,6 +897,9 @@ export default function App() {
       }, 6500);
     }
   };
+
+  const triggerAlertSignalRef = useRef(triggerAlertSignal);
+  triggerAlertSignalRef.current = triggerAlertSignal;
 
   useEffect(() => {
     try {
@@ -860,7 +974,7 @@ export default function App() {
                     latest.urgency === 'high' ||
                     (latest.title || '').toLowerCase().includes('авар');
                   setTimeout(() => {
-                    triggerAlertSignal(
+                    triggerAlertSignalRef.current(
                       isUrgent ? 'urgent_ticket' : 'new_ticket',
                       isUrgent
                         ? 'Внимание! Новая аварийная заявка'
@@ -893,17 +1007,36 @@ export default function App() {
           if (cloudData.adminMessages) {
             if (initialCloudCheckDoneRef.current) {
               setAdminMessages((prevMsgs) => {
-                const prevIds = new Set(prevMsgs.map((m) => m.id));
+                const prevMap = new Map(prevMsgs.map((m) => [m.id, m]));
                 const newlyAdded = cloudData.adminMessages!.filter(
-                  (m) => !prevIds.has(m.id)
+                  (m) => !prevMap.has(m.id) && m.senderId !== currentUserIdRef.current
                 );
+                const newlyReplied = cloudData.adminMessages!.filter((m) => {
+                  const prevM = prevMap.get(m.id);
+                  return (
+                    prevM &&
+                    !prevM.adminReply &&
+                    Boolean(m.adminReply) &&
+                    (m.senderId === currentUserIdRef.current || !isAdminRef.current)
+                  );
+                });
+
                 if (newlyAdded.length > 0) {
                   const latest = newlyAdded[0];
                   setTimeout(() => {
-                    triggerAlertSignal(
+                    triggerAlertSignalRef.current(
                       'new_message',
                       `Новое сообщение: ${latest.subject}`,
                       `${latest.senderName}: ${latest.text}`
+                    );
+                  }, 100);
+                } else if (newlyReplied.length > 0) {
+                  const replied = newlyReplied[0];
+                  setTimeout(() => {
+                    triggerAlertSignalRef.current(
+                      'new_message',
+                      `Ответ администратора: ${replied.subject}`,
+                      replied.adminReply || replied.text
                     );
                   }, 100);
                 }
@@ -1193,15 +1326,15 @@ export default function App() {
     return false;
   });
 
-  // Автоматическое поддержание фонового аудио-канала, если есть ожидающие напоминания или открыта дежурная вкладка
+  // Автоматическое поддержание фонового аудио-канала, если активен Фоновый режим, есть напоминания или дежурная вкладка
   useEffect(() => {
     const hasPendingReminders = personalTasks.some(
       (t) => t.status !== 'completed' && !t.reminder_fired && Boolean(t.reminder_at_iso)
     );
-    if (isBgWatcherMode || hasPendingReminders) {
+    if (isBgWatcherMode || isBackgroundAppMode || hasPendingReminders) {
       setBackgroundKeepAliveActive(true);
     }
-  }, [isBgWatcherMode, personalTasks]);
+  }, [isBgWatcherMode, isBackgroundAppMode, personalTasks]);
 
   // Синхронизация задач между вкладками (чтобы дежурная фоновая вкладка мгновенно видела новые напоминания)
   useEffect(() => {
@@ -3118,6 +3251,8 @@ export default function App() {
               onToggleMobileMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
               onOpenNotifications={() => setIsNotificationsOpen(true)}
               onOpenVoiceControl={() => setIsVoiceControlOpen(true)}
+              onEnterBackgroundMode={handleEnterBackgroundMode}
+              isBackgroundMode={isBackgroundAppMode}
               unreadCount={unreadNotificationsCount}
               isAdmin={isAdmin}
               canAccessDatabase={canAccessDatabase}
@@ -3413,7 +3548,7 @@ export default function App() {
                       </h1>
                     </div>
 
-                    {/* Action Buttons on Home ("Главная"): "Голосовой набор" + "Подать заявку" */}
+                    {/* Action Buttons on Home ("Главная"): "Голосовой набор" + "Фоновый режим" + "Подать заявку" */}
                     <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                       <button
                         type="button"
@@ -3423,6 +3558,20 @@ export default function App() {
                       >
                         <Mic className="w-4 h-4 text-purple-700 shrink-0" />
                         <span>Голосовой набор</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleEnterBackgroundMode}
+                        className={`px-4 py-2.5 rounded-xl text-xs font-extrabold border transition-all duration-200 flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-[0.98] shadow-2xs cursor-pointer ${
+                          isBackgroundAppMode
+                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500 ring-2 ring-emerald-300'
+                            : 'bg-indigo-100 hover:bg-indigo-200 text-indigo-950 border-indigo-300'
+                        }`}
+                        title="Перевести приложение в фоновый режим (чтобы звук от сообщений и заявок приходил при свёрнутом приложении на телефоне)"
+                      >
+                        <Radio className={`w-4 h-4 shrink-0 ${isBackgroundAppMode ? 'text-white animate-pulse' : 'text-indigo-700'}`} />
+                        <span>Фоновый режим</span>
                       </button>
 
                       {canCreateTicket && (
@@ -4047,6 +4196,30 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Активный Фоновый дежурный режим (уход приложения в фон на телефоне / ПК) */}
+      <BackgroundModeOverlay
+        isOpen={isBackgroundAppMode}
+        volume={Math.max(85, soundSettings.volume)}
+        notifPermission={bgNotifPermission}
+        onRequestNotifPermission={handleRequestBgNotifPermission}
+        onTestSound={() =>
+          triggerAlertSignal(
+            'new_message',
+            'Проверка звука в фоновом режиме',
+            'Если вы слышите этот сигнал — уведомления о сообщениях и заявках работают!',
+            true
+          )
+        }
+        onExitBackgroundMode={handleExitBackgroundMode}
+        onOpenMessages={() => {
+          handleExitBackgroundMode();
+          setIsAdminMessagesOpen(true);
+        }}
+        newMessagesCount={bgReceivedMessagesCount}
+        newTicketsCount={bgReceivedTicketsCount}
+        lastAlert={lastBgAlert}
+      />
 
       {/* PWA Offline Indicator */}
       <OfflineIndicator />

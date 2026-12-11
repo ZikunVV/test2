@@ -247,6 +247,146 @@ export function saveUserSoundSettings(
 let sharedAudioCtx: AudioContext | null = null;
 let activeReminderLoopTimer: ReturnType<typeof setInterval> | null = null;
 let activeReminderStopTimeout: ReturnType<typeof setTimeout> | null = null;
+let isBackgroundKeepAliveFlag = false;
+let silentWavUrlCache: string | null = null;
+const variantWavCache = new Map<string, string>();
+
+function encodePcm8ToWavDataUrl(samples: Uint8Array, sampleRate: number = 8000): string {
+  const numSamples = samples.length;
+  const buffer = new ArrayBuffer(44 + numSamples);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + numSamples, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true); // byte rate
+  view.setUint16(32, 1, true); // block align
+  view.setUint16(34, 8, true); // 8-bit unsigned
+  writeStr(36, 'data');
+  view.setUint32(40, numSamples, true);
+
+  const out = new Uint8Array(buffer, 44);
+  out.set(samples);
+
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
+function getSilentWavDataUrl(): string {
+  if (!silentWavUrlCache) {
+    // 1 second of exact digital silence (128 = 0 amplitude in 8-bit unsigned PCM)
+    const samples = new Uint8Array(8000);
+    samples.fill(128);
+    silentWavUrlCache = encodePcm8ToWavDataUrl(samples, 8000);
+  }
+  return silentWavUrlCache;
+}
+
+function getVariantWavDataUrl(variantId: SoundVariantId): string {
+  const key = String(variantId || 'digital_pulse');
+  const cached = variantWavCache.get(key);
+  if (cached) return cached;
+
+  const sampleRate = 16000;
+  const tones: { freq: number; start: number; dur: number; amp: number; endFreq?: number }[] =
+    key === 'emergency_siren'
+      ? [
+          { freq: 620, start: 0, dur: 0.25, amp: 0.85, endFreq: 920 },
+          { freq: 920, start: 0.25, dur: 0.25, amp: 0.85, endFreq: 620 },
+          { freq: 620, start: 0.5, dur: 0.25, amp: 0.85, endFreq: 920 },
+          { freq: 920, start: 0.75, dur: 0.28, amp: 0.85, endFreq: 620 },
+        ]
+      : key === 'dispatcher_bell'
+      ? [
+          { freq: 880, start: 0, dur: 0.28, amp: 0.85 },
+          { freq: 880, start: 0.26, dur: 0.36, amp: 0.85 },
+        ]
+      : key === 'digital_pulse'
+      ? [
+          { freq: 740, start: 0, dur: 0.14, amp: 0.85 },
+          { freq: 1108.73, start: 0.15, dur: 0.26, amp: 0.9 },
+        ]
+      : key === 'warm_marimba'
+      ? [
+          { freq: 587.33, start: 0, dur: 0.17, amp: 0.85 },
+          { freq: 440, start: 0.14, dur: 0.17, amp: 0.8 },
+          { freq: 880, start: 0.28, dur: 0.3, amp: 0.85 },
+        ]
+      : key === 'walkie_talkie'
+      ? [
+          { freq: 1567.98, start: 0, dur: 0.09, amp: 0.8 },
+          { freq: 1567.98, start: 0.13, dur: 0.09, amp: 0.8 },
+          { freq: 1975.53, start: 0.26, dur: 0.16, amp: 0.85 },
+        ]
+      : key === 'strict_buzzer'
+      ? [
+          { freq: 440, start: 0, dur: 0.18, amp: 0.85 },
+          { freq: 440, start: 0.26, dur: 0.18, amp: 0.85 },
+          { freq: 554.37, start: 0.52, dur: 0.28, amp: 0.9 },
+        ]
+      : [
+          { freq: 523.25, start: 0, dur: 0.2, amp: 0.8 },
+          { freq: 659.25, start: 0.12, dur: 0.22, amp: 0.8 },
+          { freq: 783.99, start: 0.24, dur: 0.25, amp: 0.82 },
+          { freq: 1046.5, start: 0.36, dur: 0.35, amp: 0.85 },
+        ];
+
+  const totalDur = Math.max(...tones.map((t) => t.start + t.dur)) + 0.04;
+  const len = Math.floor(totalDur * sampleRate);
+  const samples = new Uint8Array(len);
+  samples.fill(128);
+
+  for (let i = 0; i < len; i++) {
+    const tSec = i / sampleRate;
+    let sum = 0;
+    for (const tone of tones) {
+      if (tSec >= tone.start && tSec <= tone.start + tone.dur) {
+        const localT = tSec - tone.start;
+        const progress = localT / tone.dur;
+        const env =
+          progress < 0.08
+            ? progress / 0.08
+            : Math.max(0, 1 - (progress - 0.08) / 0.92);
+        const f = tone.endFreq
+          ? tone.freq + (tone.endFreq - tone.freq) * progress
+          : tone.freq;
+        sum += Math.sin(2 * Math.PI * f * localT) * env * tone.amp;
+      }
+    }
+    const clamped = Math.max(-0.98, Math.min(0.98, sum));
+    samples[i] = Math.round(128 + clamped * 124);
+  }
+
+  const url = encodePcm8ToWavDataUrl(samples, sampleRate);
+  variantWavCache.set(key, url);
+  return url;
+}
+
+function playVariantViaHtmlAudio(variantId: SoundVariantId, volumePercent: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const wavUrl = getVariantWavDataUrl(variantId);
+    const audio = new Audio(wavUrl);
+    audio.volume = Math.max(0.15, Math.min(1, volumePercent / 100));
+    audio.play().catch(() => {});
+  } catch (e) {}
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -264,7 +404,7 @@ function getAudioContext(): AudioContext | null {
 
 /**
  * Разблокирует аудио-движок на мобильных браузерах (iOS Safari / Android Chrome)
- * при нажатии на кнопку микрофона или быструю кнопку напоминания.
+ * при нажатии на кнопку микрофона, кнопку «Фоновый режим» или быструю кнопку напоминания.
  */
 export function unlockMobileAudio(): void {
   const ctx = getAudioContext();
@@ -328,7 +468,8 @@ export function playReminderAlarm5Seconds(
 
 /**
  * Проигрывает выбранный вариант звука через Web Audio API.
- * Если передан флаг isLoudBoost (для напоминаний на телефоне), используется максимальное усиление с компрессором.
+ * В свёрнутом / фоновом состоянии на телефоне также использует HTML5 Audio WAV-канал,
+ * чтобы звук доходил даже при заблокированном Web Audio контексте.
  */
 export function playSoundVariant(
   variantId: SoundVariantId,
@@ -341,8 +482,13 @@ export function playSoundVariant(
     return;
   }
 
+  const isDocHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
   const ctx = getAudioContext();
-  if (!ctx) return;
+
+  if (!ctx || isDocHidden || ctx.state !== 'running') {
+    playVariantViaHtmlAudio(variantId, volumePercent);
+    if (!ctx) return;
+  }
 
   // Увеличенная громкость для динамика телефона (с динамическим компрессором без искажений)
   const normalizedVol = Math.max(0.1, Math.min(1, volumePercent / 100));
@@ -508,34 +654,68 @@ export function triggerDeviceVibration(isUrgent: boolean = false, isFiveSecRemin
   }
 }
 
+export function getNotificationPermissionStatus(): NotificationPermission | 'unsupported' {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  return Notification.permission;
+}
+
+export async function requestBackgroundNotificationPermission(): Promise<NotificationPermission | 'unsupported'> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  if (Notification.permission === 'granted') return 'granted';
+  try {
+    const res = await Notification.requestPermission();
+    return res;
+  } catch (e) {
+    return Notification.permission;
+  }
+}
+
 /**
  * Отправка системного браузерного уведомления (работает и через Service Worker на телефоне в фоне)
  */
-export function sendBrowserNotification(title: string, body: string): void {
+export function sendBrowserNotification(
+  title: string,
+  body: string,
+  data?: Record<string, unknown>
+): void {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   try {
     if (Notification.permission === 'granted') {
+      const options: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
+        body,
+        icon: '/pwa-192x192.png',
+        badge: '/pwa-192x192.png',
+        vibrate: [250, 100, 250, 100, 350],
+        requireInteraction: true,
+        renotify: true,
+        silent: false,
+        tag: `wf-alert-${Date.now()}`,
+        data: data || {},
+      };
+
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.getRegistration().then((reg) => {
-          if (reg && reg.showNotification) {
-            reg
-              .showNotification(title, {
-                body,
-                icon: '/pwa-192x192.png',
-                badge: '/pwa-192x192.png',
-                vibrate: [250, 100, 250, 100, 350],
-                requireInteraction: true,
-                tag: `wf-alert-${Date.now()}`,
-              } as NotificationOptions)
-              .catch(() => {
-                new Notification(title, { body });
+        navigator.serviceWorker
+          .getRegistration()
+          .then((reg) => {
+            if (reg && reg.showNotification) {
+              reg.showNotification(title, options).catch(() => {
+                try {
+                  new Notification(title, { body, icon: '/pwa-192x192.png' });
+                } catch (err) {}
               });
-          } else {
-            new Notification(title, { body });
-          }
-        });
+            } else {
+              try {
+                new Notification(title, { body, icon: '/pwa-192x192.png' });
+              } catch (err) {}
+            }
+          })
+          .catch(() => {
+            try {
+              new Notification(title, { body, icon: '/pwa-192x192.png' });
+            } catch (err) {}
+          });
       } else {
-        new Notification(title, { body });
+        new Notification(title, { body, icon: '/pwa-192x192.png' });
       }
     }
   } catch (e) {}
@@ -543,41 +723,115 @@ export function sendBrowserNotification(title: string, body: string): void {
 
 let backgroundKeepAliveOsc: OscillatorNode | null = null;
 let backgroundKeepAliveGain: GainNode | null = null;
+let backgroundKeepAliveAudio: HTMLAudioElement | null = null;
 let wakeLockSentinel: any = null;
+let visibilityListenerAttached = false;
+
+function acquireWakeLock(): void {
+  if (typeof navigator === 'undefined' || !('wakeLock' in navigator) || wakeLockSentinel) return;
+  try {
+    (navigator as any).wakeLock
+      .request('screen')
+      .then((sentinel: any) => {
+        wakeLockSentinel = sentinel;
+        sentinel.addEventListener('release', () => {
+          wakeLockSentinel = null;
+        });
+      })
+      .catch(() => {});
+  } catch (e) {}
+}
+
+function handleKeepAliveVisibilityChange(): void {
+  if (!isBackgroundKeepAliveFlag) return;
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    acquireWakeLock();
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    if (backgroundKeepAliveAudio && backgroundKeepAliveAudio.paused) {
+      backgroundKeepAliveAudio.play().catch(() => {});
+    }
+  }
+}
+
+export function isBackgroundKeepAliveActive(): boolean {
+  return isBackgroundKeepAliveFlag;
+}
 
 /**
- * Включает бесшумный фоновый аудио-канал и WakeLock, чтобы браузер не «усыплял» вкладку,
- * когда пользователь свернул её в фоновый режим или открыл отдельную дежурную вкладку.
+ * Включает бесшумный фоновый аудио-канал (HTML5 Audio + MediaSession + WebAudio + WakeLock),
+ * чтобы смартфон не усыплял приложение при сворачивании в фоновый режим и доставлял звуки сообщений/заявок.
  */
 export function setBackgroundKeepAliveActive(active: boolean): void {
   if (typeof window === 'undefined') return;
+  isBackgroundKeepAliveFlag = active;
+
   try {
     if (active) {
+      unlockMobileAudio();
+
+      // 1. Silent looping HTML5 Audio element + MediaSession metadata (critical for iOS Safari / Android Chrome background audio)
+      if (!backgroundKeepAliveAudio) {
+        const audio = new Audio(getSilentWavDataUrl());
+        audio.loop = true;
+        audio.volume = 0.05; // Non-zero property while PCM samples are exact digital silence (128)
+        audio.setAttribute('playsinline', 'true');
+        backgroundKeepAliveAudio = audio;
+      }
+      if (backgroundKeepAliveAudio.paused) {
+        backgroundKeepAliveAudio.play().catch(() => {});
+      }
+
+      if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
+        try {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: 'WORKFLOW — Фоновый режим',
+            artist: 'Ожидание сообщений и заявок со звуком',
+            album: 'Диспетчерская ЖКХ',
+            artwork: [
+              { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+              { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+            ],
+          });
+          navigator.mediaSession.playbackState = 'playing';
+        } catch (e) {}
+      }
+
+      // 2. Web Audio silent keep-alive oscillator
       const ctx = getAudioContext();
       if (ctx && !backgroundKeepAliveOsc) {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(1, ctx.currentTime); // 1 Гц (неслышимая частота)
-        gain.gain.setValueAtTime(0.00001, ctx.currentTime); // практически нулевая амплитуда
+        osc.frequency.setValueAtTime(1, ctx.currentTime);
+        gain.gain.setValueAtTime(0.00001, ctx.currentTime);
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.start();
         backgroundKeepAliveOsc = osc;
         backgroundKeepAliveGain = gain;
       }
-      if ('wakeLock' in navigator && !wakeLockSentinel) {
-        (navigator as any).wakeLock
-          .request('screen')
-          .then((sentinel: any) => {
-            wakeLockSentinel = sentinel;
-            sentinel.addEventListener('release', () => {
-              wakeLockSentinel = null;
-            });
-          })
-          .catch(() => {});
+
+      // 3. Screen WakeLock + automatic re-acquire on visibility return
+      acquireWakeLock();
+      if (!visibilityListenerAttached && typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', handleKeepAliveVisibilityChange);
+        visibilityListenerAttached = true;
       }
     } else {
+      if (backgroundKeepAliveAudio) {
+        try {
+          backgroundKeepAliveAudio.pause();
+          backgroundKeepAliveAudio.currentTime = 0;
+        } catch (e) {}
+      }
+      if ('mediaSession' in navigator) {
+        try {
+          navigator.mediaSession.playbackState = 'none';
+        } catch (e) {}
+      }
       if (backgroundKeepAliveOsc) {
         try {
           backgroundKeepAliveOsc.stop();
@@ -596,6 +850,10 @@ export function setBackgroundKeepAliveActive(active: boolean): void {
           wakeLockSentinel.release();
         } catch (e) {}
         wakeLockSentinel = null;
+      }
+      if (visibilityListenerAttached && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleKeepAliveVisibilityChange);
+        visibilityListenerAttached = false;
       }
     }
   } catch (e) {}

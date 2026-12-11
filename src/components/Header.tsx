@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { ThemeConfig, GradientOption, UserItem } from '../types';
 import { useLanguage } from '../utils/i18n';
 import { PWAInstallButton } from './PWAInstallButton';
-import { Globe, ChevronDown, Menu, User, Bell, Database, FolderDown, Mic, ChevronLeft, ChevronRight, Palette } from 'lucide-react';
+import { Globe, ChevronDown, Menu, User, Bell, Database, FolderDown, Mic, Radio, ChevronLeft, ChevronRight, Palette } from 'lucide-react';
 
 interface HeaderProps {
   theme: ThemeConfig;
@@ -12,6 +12,8 @@ interface HeaderProps {
   onToggleMobileMenu: () => void;
   onOpenNotifications: () => void;
   onOpenVoiceControl?: () => void;
+  onEnterBackgroundMode?: () => void;
+  isBackgroundMode?: boolean;
   unreadCount: number;
   isAdmin?: boolean;
   canAccessDatabase?: boolean;
@@ -30,6 +32,8 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleMobileMenu,
   onOpenNotifications,
   onOpenVoiceControl,
+  onEnterBackgroundMode,
+  isBackgroundMode = false,
   unreadCount,
   isAdmin = false,
   canAccessDatabase = isAdmin,
@@ -163,6 +167,22 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <Mic className="w-3.5 h-3.5 text-purple-700 shrink-0" />
               <span>Голосовой набор</span>
+            </button>
+          )}
+
+          {onEnterBackgroundMode && (
+            <button
+              type="button"
+              onClick={onEnterBackgroundMode}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border font-bold text-xs transition-all cursor-pointer active:scale-95 shadow-2xs shrink-0 ${
+                isBackgroundMode
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500 ring-2 ring-emerald-300'
+                  : 'bg-indigo-100 hover:bg-indigo-200 text-indigo-950 border-indigo-300'
+              }`}
+              title="Перевести приложение в фоновый режим (чтобы звук сообщений и заявок приходил на телефон при свёрнутом окне)"
+            >
+              <Radio className={`w-3.5 h-3.5 shrink-0 ${isBackgroundMode ? 'text-white animate-pulse' : 'text-indigo-700'}`} />
+              <span>Фоновый режим</span>
             </button>
           )}
         </div>
