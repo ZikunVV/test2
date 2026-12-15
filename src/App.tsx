@@ -100,7 +100,6 @@ import {
 
 import {
   Search,
-  Mic,
   Volume2,
   AlertTriangle,
   Bell,
@@ -3548,32 +3547,8 @@ export default function App() {
                       </h1>
                     </div>
 
-                    {/* Action Buttons on Home ("Главная"): "Голосовой набор" + "Фоновый режим" + "Подать заявку" */}
+                    {/* Action Buttons on Home ("Главная"): "Подать заявку" */}
                     <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setIsVoiceControlOpen(true)}
-                        className="px-4 py-2.5 rounded-xl text-xs font-extrabold text-purple-950 bg-purple-100 hover:bg-purple-200 border border-purple-300 transition-all duration-200 flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-[0.98] shadow-2xs cursor-pointer"
-                        title="Голосовой набор заметки и голосовая навигация по разделам сайта"
-                      >
-                        <Mic className="w-4 h-4 text-purple-700 shrink-0" />
-                        <span>Голосовой набор</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleEnterBackgroundMode}
-                        className={`px-4 py-2.5 rounded-xl text-xs font-extrabold border transition-all duration-200 flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-[0.98] shadow-2xs cursor-pointer ${
-                          isBackgroundAppMode
-                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500 ring-2 ring-emerald-300'
-                            : 'bg-indigo-100 hover:bg-indigo-200 text-indigo-950 border-indigo-300'
-                        }`}
-                        title="Перевести приложение в фоновый режим (чтобы звук от сообщений и заявок приходил при свёрнутом приложении на телефоне)"
-                      >
-                        <Radio className={`w-4 h-4 shrink-0 ${isBackgroundAppMode ? 'text-white animate-pulse' : 'text-indigo-700'}`} />
-                        <span>Фоновый режим</span>
-                      </button>
-
                       {canCreateTicket && (
                         <button
                           onClick={() => setIsNewTicketModalOpen(true)}
