@@ -98,7 +98,7 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
 
   // Specific location & apartment validation
   const [locationType, setLocationType] = useState<
-    'apartment' | 'entrance' | 'basement' | 'roof' | 'yard' | 'technical'
+    'apartment' | 'entrance' | 'basement' | 'roof' | 'yard' | 'technical' | 'other'
   >('apartment');
   const [apartmentNumber, setApartmentNumber] = useState('');
   const [entranceNumber, setEntranceNumber] = useState('');
@@ -383,8 +383,37 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
 
   const matchingFullAddressTickets = addressSimilarData.exactLocationTickets;
   const plannedTicketsForAddress = addressSimilarData.plannedTickets;
+  const nonPlannedExactLocationTickets = React.useMemo(
+    () =>
+      addressSimilarData.exactLocationTickets.filter(
+        (t) => !(t.planned || t.category === 'general')
+      ),
+    [addressSimilarData.exactLocationTickets]
+  );
   const similarProblemTickets = addressSimilarData.similarProblemTickets;
   const houseTickets = addressSimilarData.houseTickets;
+
+  const locationMatchLabel = React.useMemo(() => {
+    if (locationType === 'apartment') {
+      return apartmentNumber.trim() ? `кв. ${apartmentNumber.trim()}` : 'квартира';
+    }
+    const typeNames: Record<string, string> = {
+      entrance: 'подъезд',
+      basement: 'подвал',
+      roof: 'кровля',
+      yard: 'двор',
+      technical: 'техэтаж',
+      other: 'иное общедомовое имущество',
+    };
+    const base = typeNames[locationType] || 'место';
+    if (entranceNumber === 'all') return `${base} (все подъезды)`;
+    if (entranceNumber.trim()) {
+      return locationType === 'entrance'
+        ? `подъезд ${entranceNumber.trim()}`
+        : `${base} (подъезд ${entranceNumber.trim()})`;
+    }
+    return base;
+  }, [locationType, apartmentNumber, entranceNumber]);
 
   const [reviewFilter, setReviewFilter] = useState<'all' | 'planned' | 'exact' | 'similar'>('all');
   const [showReviewModal, setShowReviewModal] = useState(false);
@@ -512,6 +541,8 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
           ? 'кровля'
           : locationType === 'yard'
           ? 'двор'
+          : locationType === 'other'
+          ? 'иное общедомовое имущество'
           : 'техэтаж';
       const entLabel = entranceNumber.trim()
         ? entranceNumber === 'all'
@@ -814,9 +845,176 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
               </div>
             </div>
 
-            {/* Автоматическая проверка адреса на совпадение с «Плановые работы» сразу после ввода улицы и дома */}
+            {/* Location Type & Specification (Apartment / Entrance / Technical / etc.) */}
+            {/* "введи поле выбора номера подъезда, при выборе Место уточнения если это не квартира" */}
+            {locationType === 'apartment' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="font-semibold block mb-1 text-slate-700">
+                    Место уточнения <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={locationType}
+                    onChange={(e) => {
+                      const next = e.target.value as
+                        | 'apartment'
+                        | 'entrance'
+                        | 'basement'
+                        | 'roof'
+                        | 'yard'
+                        | 'technical'
+                        | 'other';
+                      setLocationType(next);
+                      if (next === 'apartment') {
+                        setEntranceNumber('');
+                      } else {
+                        setApartmentNumber('');
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-purple-200 bg-white font-medium focus:ring-2 focus:ring-purple-400"
+                  >
+                    <option value="apartment">Квартира</option>
+                    <option value="entrance">Подъезд</option>
+                    <option value="basement">Подвал</option>
+                    <option value="roof">Кровля / Крыша</option>
+                    <option value="yard">Двор / Территория</option>
+                    <option value="technical">Техэтаж / Чердак</option>
+                    <option value="other">Иное общедомовое имущество</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="font-semibold block mb-1 text-slate-700">
+                    № квартиры <span className="text-rose-600 font-black">(Обязательно *)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={apartmentNumber}
+                    onChange={(e) => setApartmentNumber(e.target.value)}
+                    placeholder="Введите номер квартиры (напр. 42)"
+                    required
+                    className={`w-full px-3 py-2 rounded-xl border font-medium bg-white focus:outline-none focus:ring-2 ${
+                      !apartmentNumber.trim()
+                        ? 'border-rose-400 focus:ring-rose-400 bg-rose-50/20'
+                        : 'border-purple-200 focus:ring-purple-400'
+                    }`}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="font-semibold block mb-1 text-slate-700">
+                      Место уточнения <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      value={locationType}
+                      onChange={(e) => {
+                        const next = e.target.value as
+                          | 'apartment'
+                          | 'entrance'
+                          | 'basement'
+                          | 'roof'
+                          | 'yard'
+                          | 'technical'
+                          | 'other';
+                        setLocationType(next);
+                        if (next === 'apartment') {
+                          setEntranceNumber('');
+                        } else {
+                          setApartmentNumber('');
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-purple-200 bg-white font-medium focus:ring-2 focus:ring-purple-400"
+                    >
+                      <option value="apartment">Квартира</option>
+                      <option value="entrance">Подъезд</option>
+                      <option value="basement">Подвал</option>
+                      <option value="roof">Кровля / Крыша</option>
+                      <option value="yard">Двор / Территория</option>
+                      <option value="technical">Техэтаж / Чердак</option>
+                      <option value="other">Иное общедомовое имущество</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="font-semibold block mb-1 text-slate-700">
+                      Номер подъезда <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={entranceNumber === 'all' ? 'Все' : entranceNumber}
+                      onChange={(e) => {
+                        const val = e.target.value.trim();
+                        if (val.toLowerCase() === 'все') {
+                          setEntranceNumber('all');
+                        } else {
+                          setEntranceNumber(val);
+                        }
+                      }}
+                      placeholder="Выберите быстрым выбором или введите"
+                      className={`w-full px-3 py-2 rounded-xl border font-bold bg-white focus:outline-none focus:ring-2 text-xs ${
+                        !entranceNumber.trim()
+                          ? 'border-rose-300 focus:ring-rose-400'
+                          : 'border-purple-200 focus:ring-purple-400'
+                      }`}
+                      required
+                    />
+
+                    {/* Quick entrance number selection pills */}
+                    <div className="flex items-center gap-1 mt-1.5 flex-wrap">
+                      <span className="text-[10px] text-slate-400">Быстрый выбор:</span>
+                      {Array.from(
+                        { length: Math.min(matchedHouse?.entrances_count || 10, 12) },
+                        (_, i) => i + 1
+                      ).map((num) => (
+                        <button
+                          key={num}
+                          type="button"
+                          onClick={() => setEntranceNumber(String(num))}
+                          className={`text-[11px] px-2 py-0.5 rounded-md font-bold transition-all cursor-pointer ${
+                            entranceNumber === String(num)
+                              ? 'bg-purple-700 text-white shadow-2xs'
+                              : 'bg-purple-100 text-purple-900 hover:bg-purple-200'
+                          }`}
+                        >
+                          №{num}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setEntranceNumber('all')}
+                        className={`text-[11px] px-2 py-0.5 rounded-md font-bold transition-all cursor-pointer ${
+                          entranceNumber === 'all'
+                            ? 'bg-purple-700 text-white shadow-2xs'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        Все
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="font-semibold block mb-1 text-slate-700 text-[11px]">
+                    Дополнительное уточнение места (не обязательно)
+                  </label>
+                  <input
+                    type="text"
+                    value={locationValue}
+                    onChange={(e) => setLocationValue(e.target.value)}
+                    placeholder="напр. стояк отопления, левое крыло, тамбур..."
+                    className="w-full px-3 py-1.5 rounded-xl border border-purple-200 bg-white font-medium text-xs focus:ring-2 focus:ring-purple-400"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Автоматическая проверка по всем заполненным обязательным полям (улица + дом + место уточнения + № квартиры / подъезд) с «Плановые работы» */}
             {addressSimilarData.plannedTickets.length > 0 && (
-              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-purple-50 via-purple-100/70 to-indigo-50 border-2 border-purple-400 text-purple-950 shadow-xs space-y-2.5 animate-in fade-in duration-150">
+              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-purple-50 via-purple-100/70 to-indigo-50 border-2 border-purple-400 text-purple-950 shadow-xs space-y-2.5 animate-in fade-in duration-150 mt-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-start gap-2.5 min-w-0">
                     <div className="w-8 h-8 rounded-xl bg-purple-700 text-white flex items-center justify-center shrink-0 shadow-2xs">
@@ -831,7 +1029,7 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
                       </div>
                       <p className="text-[11px] text-purple-800 mt-0.5">
                         По адресу «{formatStreetDisplay(street, streets)}, д. {houseNumber}
-                        {building ? ` корп. ${building}` : ''}» уже есть{' '}
+                        {building ? ` корп. ${building}` : ''}, {locationMatchLabel}» уже есть{' '}
                         {addressSimilarData.plannedTickets.length === 1
                           ? 'заявка'
                           : 'заявки'}{' '}
@@ -980,171 +1178,17 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
               </div>
             )}
 
-
-            {/* Location Type & Specification (Apartment / Entrance / Technical / etc.) */}
-            {/* "введи поле выбора номера подъезда, при выборе Место уточнения если это не квартира" */}
-            {locationType === 'apartment' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div>
-                  <label className="font-semibold block mb-1 text-slate-700">
-                    Место уточнения <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={locationType}
-                    onChange={(e) => {
-                      const next = e.target.value as any;
-                      setLocationType(next);
-                      if (next === 'apartment') {
-                        setEntranceNumber('');
-                      } else {
-                        setApartmentNumber('');
-                      }
-                    }}
-                    className="w-full px-3 py-2 rounded-xl border border-purple-200 bg-white font-medium focus:ring-2 focus:ring-purple-400"
-                  >
-                    <option value="apartment">Квартира</option>
-                    <option value="entrance">Подъезд</option>
-                    <option value="basement">Подвал</option>
-                    <option value="roof">Кровля / Крыша</option>
-                    <option value="yard">Двор / Территория</option>
-                    <option value="technical">Техэтаж / Чердак</option>
-                    <option value="other">Иное общедомовое имущество</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-semibold block mb-1 text-slate-700">
-                    № квартиры <span className="text-rose-600 font-black">(Обязательно *)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={apartmentNumber}
-                    onChange={(e) => setApartmentNumber(e.target.value)}
-                    placeholder="Введите номер квартиры (напр. 42)"
-                    required
-                    className={`w-full px-3 py-2 rounded-xl border font-medium bg-white focus:outline-none focus:ring-2 ${
-                      !apartmentNumber.trim()
-                        ? 'border-rose-400 focus:ring-rose-400 bg-rose-50/20'
-                        : 'border-purple-200 focus:ring-purple-400'
-                    }`}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-3 pt-1">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="font-semibold block mb-1 text-slate-700">
-                      Место уточнения <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      value={locationType}
-                      onChange={(e) => {
-                        const next = e.target.value as any;
-                        setLocationType(next);
-                        if (next === 'apartment') {
-                          setEntranceNumber('');
-                        } else {
-                          setApartmentNumber('');
-                        }
-                      }}
-                      className="w-full px-3 py-2 rounded-xl border border-purple-200 bg-white font-medium focus:ring-2 focus:ring-purple-400"
-                    >
-                      <option value="apartment">Квартира</option>
-                      <option value="entrance">Подъезд</option>
-                      <option value="basement">Подвал</option>
-                      <option value="roof">Кровля / Крыша</option>
-                      <option value="yard">Двор / Территория</option>
-                      <option value="technical">Техэтаж / Чердак</option>
-                      <option value="other">Иное общедомовое имущество</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="font-semibold block mb-1 text-slate-700">
-                      Номер подъезда <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={entranceNumber === 'all' ? 'Все' : entranceNumber}
-                      onChange={(e) => {
-                        const val = e.target.value.trim();
-                        if (val.toLowerCase() === 'все') {
-                          setEntranceNumber('all');
-                        } else {
-                          setEntranceNumber(val);
-                        }
-                      }}
-                      placeholder="Выберите быстрым выбором или введите"
-                      className={`w-full px-3 py-2 rounded-xl border font-bold bg-white focus:outline-none focus:ring-2 text-xs ${
-                        !entranceNumber.trim()
-                          ? 'border-rose-300 focus:ring-rose-400'
-                          : 'border-purple-200 focus:ring-purple-400'
-                      }`}
-                      required
-                    />
-
-                    {/* Quick entrance number selection pills */}
-                    <div className="flex items-center gap-1 mt-1.5 flex-wrap">
-                      <span className="text-[10px] text-slate-400">Быстрый выбор:</span>
-                      {Array.from(
-                        { length: Math.min(matchedHouse?.entrances_count || 10, 12) },
-                        (_, i) => i + 1
-                      ).map((num) => (
-                        <button
-                          key={num}
-                          type="button"
-                          onClick={() => setEntranceNumber(String(num))}
-                          className={`text-[11px] px-2 py-0.5 rounded-md font-bold transition-all cursor-pointer ${
-                            entranceNumber === String(num)
-                              ? 'bg-purple-700 text-white shadow-2xs'
-                              : 'bg-purple-100 text-purple-900 hover:bg-purple-200'
-                          }`}
-                        >
-                          №{num}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => setEntranceNumber('all')}
-                        className={`text-[11px] px-2 py-0.5 rounded-md font-bold transition-all cursor-pointer ${
-                          entranceNumber === 'all'
-                            ? 'bg-purple-700 text-white shadow-2xs'
-                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                        }`}
-                      >
-                        Все
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="font-semibold block mb-1 text-slate-700 text-[11px]">
-                    Дополнительное уточнение места (не обязательно)
-                  </label>
-                  <input
-                    type="text"
-                    value={locationValue}
-                    onChange={(e) => setLocationValue(e.target.value)}
-                    placeholder="напр. стояк отопления, левое крыло, тамбур..."
-                    className="w-full px-3 py-1.5 rounded-xl border border-purple-200 bg-white font-medium text-xs focus:ring-2 focus:ring-purple-400"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Сообщение о совпадении заявки по точному адресу и квартире/месту */}
-            {addressSimilarData.exactLocationTickets.length > 0 && (
+            {/* Сообщение о совпадении обычной (не плановой) заявки по точному адресу и квартире/месту */}
+            {nonPlannedExactLocationTickets.length > 0 && (
               <div className="p-3 rounded-2xl bg-amber-50 border-2 border-amber-400 text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in shadow-xs mt-3">
                 <div className="flex items-start gap-2.5 min-w-0">
                   <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                   <div className="text-xs">
                     <span className="font-extrabold text-amber-950 block">
-                      Внимание! По этому адресу и {locationType === 'apartment' ? `квартире №${apartmentNumber}` : 'месту уточнения'} уже есть в базе: {addressSimilarData.exactLocationTickets.length} {addressSimilarData.exactLocationTickets.length === 1 ? 'заявка' : 'заявки'}
+                      Внимание! По этому адресу и {locationMatchLabel} уже есть в базе: {nonPlannedExactLocationTickets.length} {nonPlannedExactLocationTickets.length === 1 ? 'заявка' : 'заявки'}
                     </span>
                     <span className="text-amber-800 text-[11px] block mt-0.5">
-                      {addressSimilarData.exactLocationTickets.slice(0, 2).map((et) => (
+                      {nonPlannedExactLocationTickets.slice(0, 2).map((et) => (
                         <span key={et.id} className="mr-2 inline-block">
                           №{et.number}: {et.title} ({et.status === 'completed' ? 'Выполнена' : et.status === 'in_progress' ? 'В работе' : 'В ожидании'})
                         </span>
@@ -2020,11 +2064,11 @@ export const NewTicketModal: React.FC<NewTicketModalProps> = ({
                   )}
                   <span>
                     {reviewFilter === 'planned' &&
-                      'Плановые работы по этому дому: проверьте, возможно ремонт уже запланирован.'}
+                      `Плановые работы с совпадением по обязательным полям (улица, дом, ${locationMatchLabel}).`}
                     {reviewFilter === 'similar' &&
                       'Похожие проблемы по описанию в этом доме: исключите создание дубликата.'}
                     {reviewFilter === 'exact' &&
-                      `Заявки по точному адресу (${locationType === 'apartment' ? `кв. ${apartmentNumber}` : 'этому объекту/месту'}).`}
+                      `Заявки по точному адресу (${locationMatchLabel}).`}
                     {reviewFilter === 'all' &&
                       `Все зарегистрированные заявки по адресу: ${addressSimilarData.houseTickets.length} шт.`}
                   </span>

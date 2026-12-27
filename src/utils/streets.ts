@@ -791,18 +791,21 @@ export function findSimilarTicketsForAddress(
       })
     : [];
 
-  // 3. Planned works tickets for this address / house (ticket.planned || ticket.category === 'general')
+  // 3. Planned works tickets matching ALL filled mandatory fields:
+  // street + house (+ building) + location type + apartment number / entrance number
   // Prioritize active planned tickets (in_progress / in_waiting) before completed ones
-  const plannedTickets = houseTickets
-    .filter((t) => t.planned || t.category === 'general')
-    .sort((a, b) => {
-      const aActive = a.status !== 'completed' ? 0 : 1;
-      const bActive = b.status !== 'completed' ? 0 : 1;
-      if (aActive !== bActive) return aActive - bActive;
-      const dateCmp = (b.execution_date || b.date || '').localeCompare(a.execution_date || a.date || '');
-      if (dateCmp !== 0) return dateCmp;
-      return (b.number || '').localeCompare(a.number || '', undefined, { numeric: true });
-    });
+  const plannedTickets = params.locationKey
+    ? exactLocationTickets
+        .filter((t) => t.planned || t.category === 'general')
+        .sort((a, b) => {
+          const aActive = a.status !== 'completed' ? 0 : 1;
+          const bActive = b.status !== 'completed' ? 0 : 1;
+          if (aActive !== bActive) return aActive - bActive;
+          const dateCmp = (b.execution_date || b.date || '').localeCompare(a.execution_date || a.date || '');
+          if (dateCmp !== 0) return dateCmp;
+          return (b.number || '').localeCompare(a.number || '', undefined, { numeric: true });
+        })
+    : [];
 
   // 4. Similar problem matches among all house tickets
   const similarProblemTickets =
@@ -813,7 +816,7 @@ export function findSimilarTicketsForAddress(
         })
       : [];
 
-  // 5. Similar planned tickets (matching either problem or general planned works for the house)
+  // 5. Similar planned tickets matching exact mandatory fields (and optionally similar problem)
   const similarPlannedTickets = plannedTickets.filter((t) => {
     if (!params.goal || params.goal.trim().length < 3) return true;
     const textToCompare = `${t.title || ''} ${t.description || ''}`;
@@ -830,57 +833,61 @@ export function findSimilarTicketsForAddress(
 }
 
 export interface LocationSpecification {
-  locationType?: 'apartment' | 'entrance' | 'basement' | 'roof' | 'yard' | 'technical' | string;
+  locationType?: 'apartment' | 'entrance' | 'basement' | 'roof' | 'yard' | 'technical' | 'other' | string;
   apartmentNumber?: string;
   entranceNumber?: string;
   locationValue?: string;
 }
 
+function normalizeEntranceToken(raw: string): string {
+  const trimmed = (raw || '').trim().toLowerCase();
+  if (!trimmed) return '';
+  if (
+    trimmed === 'all' ||
+    trimmed === 'все' ||
+    trimmed === 'все подъезды' ||
+    trimmed === 'всі' ||
+    trimmed === 'всі під\'їзди'
+  ) {
+    return 'all';
+  }
+  const stripped = trimmed.replace(/^(?:подъезд|под\.?|під'їзд|№)\s*/i, '').trim();
+  return normalizeHouseNumber(stripped);
+}
+
 /**
- * Computes a standardized location key for exact 3rd indicator matching.
- * Returns null if location specification has not been entered yet.
+ * Computes a standardized location key for exact mandatory-field matching
+ * (location type + apartment number or entrance number).
+ * Returns null if the required location specification has not been entered yet.
  */
 export function getStandardLocationKey(spec: LocationSpecification): string | null {
   const locType = spec.locationType || (spec.apartmentNumber ? 'apartment' : '');
 
   if (locType === 'apartment') {
-    const apt = (spec.apartmentNumber || '').trim();
-    if (!apt) return null; // Номер квартиры ещё не введён
-    return 'apt:' + normalizeHouseNumber(apt);
+    const aptRaw = (spec.apartmentNumber || '').replace(/^(?:кв\.?|квартира|№)\s*/i, '').trim();
+    if (!aptRaw) return null; // Номер квартиры ещё не введён
+    return 'apt:' + normalizeHouseNumber(aptRaw);
   }
 
   const ent = (spec.entranceNumber || '').trim();
   const val = (spec.locationValue || '').trim();
 
   // Если не квартира, но подъезд и уточнение не выбраны/не введены:
-  if (!locType && !ent && !val) return null;
+  if (!ent && !val) return null;
 
-  const cleanEnt = ent ? normalizeHouseNumber(ent) : '';
+  const cleanEnt = normalizeEntranceToken(ent);
   const cleanVal = val ? val.toLowerCase().replace(/[\s\-_]/g, '') : '';
 
-  if (locType === 'entrance') {
+  if (
+    locType === 'entrance' ||
+    locType === 'basement' ||
+    locType === 'roof' ||
+    locType === 'yard' ||
+    locType === 'technical' ||
+    locType === 'other'
+  ) {
     if (!cleanEnt && !cleanVal) return null;
-    return 'entrance:' + (cleanEnt || cleanVal);
-  }
-
-  if (locType === 'basement') {
-    if (!cleanEnt && !cleanVal) return null;
-    return 'basement:' + (cleanEnt || cleanVal || 'all');
-  }
-
-  if (locType === 'roof') {
-    if (!cleanEnt && !cleanVal) return null;
-    return 'roof:' + (cleanEnt || cleanVal || 'all');
-  }
-
-  if (locType === 'yard') {
-    if (!cleanEnt && !cleanVal) return null;
-    return 'yard:' + (cleanEnt || cleanVal || 'all');
-  }
-
-  if (locType === 'technical') {
-    if (!cleanEnt && !cleanVal) return null;
-    return 'technical:' + (cleanEnt || cleanVal || 'all');
+    return `${locType}:${cleanEnt || cleanVal}`;
   }
 
   if (cleanEnt) return 'entrance:' + cleanEnt;
@@ -894,51 +901,97 @@ export function getStandardLocationKey(spec: LocationSpecification): string | nu
  */
 export function getTicketLocationKey(ticket: Ticket): string | null {
   const parts = extractAddressParts(ticket);
-
-  // 1. Direct apartment property or parsed apartment
-  if (parts.apartment) {
-    const aptClean = parts.apartment.replace(/^(?:кв\.|квартира)\s*/i, '').trim();
-    if (aptClean && !aptClean.toLowerCase().includes('подъезд')) {
-      return 'apt:' + normalizeHouseNumber(aptClean);
-    }
-  }
-
   const locType = ticket.location_type;
   const locVal = (ticket.location_value || '').trim();
   const rawAddr = (ticket.address || '').toLowerCase();
   const aptField = (ticket.apartment || '').trim();
+  const combinedText = `${locVal} ${aptField} ${rawAddr}`.toLowerCase();
+
+  // Helper to extract normalized entrance number or 'all' from ticket text
+  const extractEntranceFromText = (text: string): string => {
+    if (/(?:все\s+подъезды|всі\s+під'їзди|\ball\b)/i.test(text)) {
+      return 'all';
+    }
+    const entMatch =
+      text.match(/(?:подъезд|под\.|під'їзд)\s*([0-9]+[a-zA-Zа-яА-Я]?)/i) ||
+      text.match(/([0-9]+)\s*(?:подъезд|під'їзд)/i);
+    if (entMatch) return normalizeHouseNumber(entMatch[1]);
+    return '';
+  };
+
+  // 1. Respect explicit non-apartment location_type FIRST
+  // (prevents basement/roof/yard/technical/other tickets with "Подъезд 2" in location_value from being misclassified as "entrance")
+  if (
+    locType === 'basement' ||
+    locType === 'roof' ||
+    locType === 'yard' ||
+    locType === 'technical' ||
+    locType === 'other'
+  ) {
+    const entNum = extractEntranceFromText(combinedText);
+    if (entNum) return `${locType}:${entNum}`;
+    const cleanVal = locVal ? locVal.toLowerCase().replace(/[\s\-_]/g, '') : '';
+    return `${locType}:${cleanVal || 'all'}`;
+  }
+
+  if (locType === 'entrance') {
+    const entNum = extractEntranceFromText(combinedText);
+    if (entNum) return `entrance:${entNum}`;
+    const normalizedDirect = normalizeEntranceToken(locVal || aptField);
+    if (normalizedDirect) return `entrance:${normalizedDirect}`;
+    return 'entrance:1';
+  }
+
+  // 2. Direct apartment property or parsed apartment
+  if (parts.apartment) {
+    const aptClean = parts.apartment.replace(/^(?:кв\.?|квартира|№)\s*/i, '').trim();
+    if (
+      aptClean &&
+      !aptClean.toLowerCase().includes('подъезд') &&
+      !aptClean.toLowerCase().includes('під\'їзд')
+    ) {
+      return 'apt:' + normalizeHouseNumber(aptClean);
+    }
+  }
 
   // Look for apartment in address string if not caught
-  const aptMatch = rawAddr.match(/(?:кв\.|квартира)\s*([0-9]+[a-zA-Zа-яА-Я]?)/i);
+  const aptMatch = rawAddr.match(/(?:кв\.?|квартира)\s*([0-9]+[a-zA-Zа-яА-Я]?)/i);
   if (aptMatch) {
     return 'apt:' + normalizeHouseNumber(aptMatch[1]);
   }
 
-  // Look for entrance number in location_value, apartment, or address
-  const combinedText = `${locVal} ${aptField} ${rawAddr}`.toLowerCase();
-  const entMatch = combinedText.match(/(?:подъезд|под\.)\s*([0-9]+)/i);
-  const entNum = entMatch ? normalizeHouseNumber(entMatch[1]) : '';
+  // 3. Fallback inference for legacy tickets without explicit location_type
+  const entNum = extractEntranceFromText(combinedText);
 
-  if (locType === 'entrance' || aptField.toLowerCase().includes('подъезд') || combinedText.includes('подъезд')) {
-    if (entNum) return 'entrance:' + entNum;
-    if (locVal) return 'entrance:' + normalizeHouseNumber(locVal);
-    return 'entrance:1';
-  }
-
-  if (locType === 'basement' || rawAddr.includes('подвал')) {
+  if (rawAddr.includes('подвал')) {
     return 'basement:' + (entNum || 'all');
   }
 
-  if (locType === 'roof' || rawAddr.includes('кровл') || rawAddr.includes('крыш')) {
+  if (rawAddr.includes('кровл') || rawAddr.includes('крыш')) {
     return 'roof:' + (entNum || 'all');
   }
 
-  if (locType === 'yard' || rawAddr.includes('двор')) {
+  if (rawAddr.includes('двор')) {
     return 'yard:' + (entNum || 'all');
   }
 
-  if (locType === 'technical' || rawAddr.includes('техэтаж')) {
+  if (rawAddr.includes('техэтаж') || rawAddr.includes('чердак')) {
     return 'technical:' + (entNum || 'all');
+  }
+
+  if (rawAddr.includes('общедомовое') || rawAddr.includes('иное')) {
+    return 'other:' + (entNum || 'all');
+  }
+
+  if (
+    aptField.toLowerCase().includes('подъезд') ||
+    combinedText.includes('подъезд') ||
+    combinedText.includes('під\'їзд')
+  ) {
+    if (entNum) return 'entrance:' + entNum;
+    const normalizedDirect = normalizeEntranceToken(locVal || aptField);
+    if (normalizedDirect) return 'entrance:' + normalizedDirect;
+    return 'entrance:1';
   }
 
   if (locVal) {
